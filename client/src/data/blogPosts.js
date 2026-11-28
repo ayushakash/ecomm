@@ -58,7 +58,7 @@ export const blogPosts = [
       },
 
       { type: 'h2', text: 'Cement price in Ranchi' },
-      { type: 'p', text: 'The per-bag cement rate changes with brand, grade and the market, so it is not printed here. Chardeevari lists the current rate for ACC, Dalmia and Concreto cement on its [cement rate in Ranchi](/cement-price-ranchi) page, and every material on [aaj ka rate](/aaj-ka-rate). Multiply your bag count by that rate to get your cement cost.' },
+      { type: 'p', text: 'The per-bag cement rate changes with brand, grade and the market, so it is not printed here. Chardeevari lists the current rate for Dalmia, Concreto and Duraguard cement on its [cement rate in Ranchi](/cement-price-ranchi) page, and every material on [aaj ka rate](/aaj-ka-rate). Multiply your bag count by that rate to get your cement cost.' },
       {
         type: 'table',
         headers: ['Quantity', 'How to estimate the cost'],
@@ -76,7 +76,7 @@ export const blogPosts = [
     ],
     faqs: [
       { question: 'How many bags of cement are required for a 1000 sq ft house?', answer: 'A 1000 sq ft single-floor house needs approximately 400 to 450 bags of cement, based on the thumb rule of 0.4–0.45 bags per square foot covering all construction stages.' },
-      { question: 'What is the cement price in Ranchi today?', answer: 'It changes with brand and market. Chardeevari publishes today\'s per-bag rate for ACC, Dalmia and Concreto cement on chardeevari.in/cement-price-ranchi, with delivery in about 60 minutes near Kadru, Harmu, Ashok Nagar and Doranda.' },
+      { question: 'What is the cement price in Ranchi today?', answer: 'It changes with brand and market. Chardeevari publishes today\'s per-bag rate for Dalmia, Concreto and Duraguard cement on chardeevari.in/cement-price-ranchi, with delivery in about 60 minutes near Kadru, Harmu, Ashok Nagar and Doranda.' },
       { question: 'Which cement is best for house construction?', answer: 'PPC (Portland Pozzolana Cement) is commonly preferred for residential construction in India for durability and workability, while OPC 53 grade is used where higher early strength is needed. Always choose ISI/BIS-marked cement.' },
       { question: 'How do I calculate cement for two floors?', answer: 'Multiply the per-floor estimate by the number of floors. For 1000 sq ft per floor over two floors, that is roughly 800–900 bags, plus extra for foundation footings.' },
     ],
@@ -151,7 +151,7 @@ export const blogPosts = [
     metaDescription:
       'Looking for the best TMT bars in Ranchi? Compare TMT grades (Fe500, Fe550D), top brands, how to choose, and current TMT steel prices in Ranchi for 2026.',
     keywords:
-      'best TMT bars Ranchi, sariya rate Ranchi, TMT steel price Ranchi, TMT bars for house construction, Fe500 vs Fe550D, Rungta TMT Ranchi',
+      'best TMT bars Ranchi, sariya rate Ranchi, TMT steel price Ranchi, TMT bars for house construction, Fe500 vs Fe550D, Rungta TMT Ranchi, Kamdhenu TMT Ranchi',
     excerpt:
       'A buyer’s guide to choosing the best TMT bars in Ranchi — grades, top brands, how to choose and current steel prices.',
     category: 'Product Reviews',
@@ -187,7 +187,7 @@ export const blogPosts = [
       },
 
       { type: 'h2', text: 'TMT brands available in Ranchi' },
-      { type: 'p', text: 'TMT brands commonly found in the Ranchi market include TATA Tiscon, JSW, SAIL and several regional makers. Chardeevari currently delivers [Rungta TMT bars](/products/6ad5a54a84b9cc5940815c8d) — Rungta is a Jharkhand steel brand — in 8 mm, 10 mm, 12 mm and 16 mm.' },
+      { type: 'p', text: 'TMT brands commonly found in the Ranchi market include TATA Tiscon, JSW, SAIL and several regional makers. Chardeevari currently delivers [Rungta TMT bars](/products/6ad5a54a84b9cc5940815c8d) — Rungta is a Jharkhand steel brand — and Kamdhenu TMT bars, in 8 mm, 10 mm, 12 mm and 16 mm.' },
 
       { type: 'h2', text: 'TMT steel price in Ranchi' },
       { type: 'p', text: 'Market quotes for TMT steel in Ranchi are usually per kg, roughly **₹65 to ₹80 per kg** depending on brand, grade and quantity. Chardeevari lists sariya per piece — see [today\'s sariya rate in Ranchi](/tmt-steel-price-ranchi). To compare, divide the piece rate by the bar weight: a 12 m bar weighs about 4.7 kg (8 mm), 7.4 kg (10 mm), 10.7 kg (12 mm) or 19 kg (16 mm).' },
@@ -204,11 +204,11 @@ export const blogPosts = [
       { type: 'cta', text: 'Find out exactly how much TMT steel your project needs and what it will cost — free, instant.', label: 'Calculate Steel Requirement', href: '/calculator' },
 
       { type: 'h2', text: 'Order sariya in Ranchi' },
-      { type: 'p', text: 'Order Rungta TMT sariya on the website, in the Chardeevari app or on WhatsApp. Delivery is in about 60 minutes within about 5 km of Kadru, Harmu, Ashok Nagar and Doranda, and you pay cash on delivery. See [today\'s sariya rate](/tmt-steel-price-ranchi).' },
+      { type: 'p', text: 'Order Rungta or Kamdhenu TMT sariya on the website, in the Chardeevari app or on WhatsApp. Delivery is in about 60 minutes within about 5 km of Kadru, Harmu, Ashok Nagar and Doranda, and you pay cash on delivery. See [today\'s sariya rate](/tmt-steel-price-ranchi).' },
     ],
     faqs: [
       { question: 'Which TMT bar is best for house construction in Ranchi?', answer: 'Fe500 or Fe500D grade TMT bars suit most homes in Ranchi. Ranchi is listed in Seismic Zone II in IS 1893 (Part 1): 2016; the ductile “D” grade (Fe500D) still adds a useful margin for earthquake resistance.' },
-      { question: 'What is the TMT steel price in Ranchi?', answer: 'Market quotes are usually ₹65–₹80 per kg depending on brand, grade and quantity. Chardeevari lists today\'s per-piece rate for Rungta TMT bars (8–16 mm) at chardeevari.in/tmt-steel-price-ranchi; divide by the bar weight (about 4.7 kg for a 12 m 8 mm bar, 10.7 kg for 12 mm) to compare per kg.' },
+      { question: 'What is the TMT steel price in Ranchi?', answer: 'Market quotes are usually ₹65–₹80 per kg depending on brand, grade and quantity. Chardeevari lists today\'s per-piece rate for Rungta and Kamdhenu TMT bars (8–16 mm) at chardeevari.in/tmt-steel-price-ranchi; divide by the bar weight (about 4.7 kg for a 12 m 8 mm bar, 10.7 kg for 12 mm) to compare per kg.' },
       { question: 'How much steel is required for a 1000 sq ft house?', answer: 'A 1000 sq ft house needs roughly 3.3 kg of steel per sq ft, or about 3,300 kg in total. The exact amount depends on the structural design and number of floors.' },
       { question: 'What is the difference between Fe500 and Fe550D?', answer: 'Fe550/Fe550D bars have higher tensile strength suited to high-rise and heavy-load structures, while Fe500/Fe500D are ideal for residential buildings. The “D” suffix indicates higher ductility, which is better for seismic zones.' },
     ],

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import ProductCard from '../../components/products/ProductCard';
 import ProductCardSkeleton from '../../components/products/ProductCardSkeleton';
 import SEO from '../../components/SEO/SEO';
+import StickyContactBar from '../../components/StickyContactBar';
 import RateTable from '../../components/rates/RateTable';
 import ServiceAreaNote from '../../components/rates/ServiceAreaNote';
 import { useTranslation } from 'react-i18next';
@@ -60,7 +61,7 @@ const MaterialLanding = ({ config }) => {
   const relatedLinks = ALL_LINKS.filter((l) => l.to !== `/${slug}`);
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 pb-20 md:pb-0">
       {/* Not during loading: a pre-data snapshot would add a second JSON-LD graph. */}
       {!isLoading && (
         <SEO
@@ -191,6 +192,8 @@ const MaterialLanding = ({ config }) => {
           ))}
         </div>
       </div>
+
+      <StickyContactBar material={key} />
     </div>
   );
 };

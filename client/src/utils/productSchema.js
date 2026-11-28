@@ -10,6 +10,8 @@ const KNOWN_BRANDS = [
   ['dalmia', 'Dalmia Cement'],
   ['acc', 'ACC'],
   ['concreto', 'Concreto'],
+  ['nuvoco', 'Nuvoco'],
+  ['duraguard', 'Nuvoco'],
   ['bangur', 'Bangur Cement'],
   ['konark', 'Konark Cement'],
   ['rungta', 'Rungta'],

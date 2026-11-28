@@ -5,6 +5,7 @@ import { XMarkIcon } from '@heroicons/react/24/outline';
 import i18n, { hasChosenLanguage } from '../i18n';
 import analytics from '../services/analytics';
 import { playStoreLink } from '../config/app';
+import { isAdVisit } from '../utils/adVisit';
 
 // First-app-order offer badge (copy in common.json → appPrompt.offer*). Off until
 // app v6 (which applies the discount at checkout) is live on Play.
@@ -71,7 +72,8 @@ const getLandedAt = () => {
 /**
  * Bottom sheet inviting Android visitors to install the Google Play app.
  * Appears 20s after landing, only once the first-visit language choice is made;
- * "Not now" hides it for 7 days, tapping Download hides it for good.
+ * "Not now" hides it for 7 days, tapping Download hides it for good. Never shown
+ * in a paid-ad session (?app-prompt=1 still forces it).
  */
 const AppDownloadPrompt = () => {
   const { t } = useTranslation('common');
@@ -86,7 +88,7 @@ const AppDownloadPrompt = () => {
       setOpen(true);
       return undefined;
     }
-    if (isPrerender || !isAndroidBrowser() || isSuppressed()) return undefined;
+    if (isPrerender || isAdVisit() || !isAndroidBrowser() || isSuppressed()) return undefined;
 
     const landedAt = getLandedAt();
     let timer;

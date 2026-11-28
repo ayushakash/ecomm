@@ -237,7 +237,7 @@ const ProductList = () => {
   const seo = (
     <SEO
       title="Buy Building Materials Online in Ranchi"
-      description="Shop cement (ACC, Dalmia, Concreto), Rungta TMT sariya, balu, grey cement bricks and gitti online. 60-min delivery near Kadru, Harmu, Ashok Nagar, Doranda. COD."
+      description="Shop cement (Dalmia, Concreto, Duraguard), Rungta and Kamdhenu TMT sariya, balu, grey cement bricks and gitti online. 60-min delivery near Kadru, Harmu, Ashok Nagar, Doranda. COD."
       keywords="buy building materials online Ranchi, building materials shop Ranchi, cement online Ranchi, TMT sariya online Ranchi, balu delivery Ranchi, cement bricks Ranchi, gitti delivery Ranchi"
       breadcrumbs={[
         { name: 'Home', path: '/' },

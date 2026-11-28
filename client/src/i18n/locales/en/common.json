@@ -3,6 +3,18 @@
     "label": "Language",
     "changeLater": "You can change this anytime from the top bar."
   },
+  "contactBar": {
+    "whatsapp": "Get rate on WhatsApp",
+    "call": "Call now",
+    "messages": {
+      "cement": "नमस्ते, मुझे सीमेंट का आज का रेट चाहिए",
+      "steel": "नमस्ते, मुझे सरिया (TMT) का आज का रेट चाहिए",
+      "sand": "नमस्ते, मुझे बालू का आज का रेट चाहिए",
+      "bricks": "नमस्ते, मुझे ईंट का आज का रेट चाहिए",
+      "gitti": "नमस्ते, मुझे गिट्टी का आज का रेट चाहिए",
+      "generic": "नमस्ते, मुझे बिल्डिंग मटेरियल का आज का रेट चाहिए"
+    }
+  },
   "actions": {
     "save": "Save",
     "cancel": "Cancel",

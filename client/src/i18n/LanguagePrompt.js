@@ -1,18 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { hasChosenLanguage, LANGUAGES, setLanguage } from './index';
+import { isAdVisit } from '../utils/adVisit';
 
 // react-snap prerenders public pages for SEO; never bake the prompt into that HTML.
 const isPrerender = typeof navigator !== 'undefined' && navigator.userAgent === 'ReactSnap';
 
-/** One-time "choose your language" dialog on the first visit. */
+/**
+ * One-time "choose your language" dialog on the first visit. Never shown in a
+ * paid-ad session (they keep the current language; the header toggle remains).
+ */
 const LanguagePrompt = () => {
   const { t } = useTranslation('common');
   // Opened after mount, never on the first render: prerendered HTML has no
   // dialog, and markup that differs during hydration makes React re-render the page.
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    if (!isPrerender && !hasChosenLanguage()) setOpen(true);
+    if (!isPrerender && !hasChosenLanguage() && !isAdVisit()) setOpen(true);
   }, []);
   if (!open) return null;
 

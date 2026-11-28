@@ -40,10 +40,10 @@
       "linkLabel": "Cement rate",
       "guideLink": "Guide: how much cement a 1,000 sq ft house needs →",
       "intro": [
-        "Today's cement rate in Ranchi for ACC, Dalmia and Concreto cement, per 50 kg bag, straight from our live catalogue. Order a few bags or a full slab's worth."
+        "Today's cement rate in Ranchi for Dalmia, Concreto and Duraguard cement, per 50 kg bag, straight from our live catalogue. Order a few bags or a full slab's worth."
       ],
       "rateHeading": "Cement rate per bag today",
-      "productsHeading": "Cement brands we deliver – ACC, Dalmia, Concreto",
+      "productsHeading": "Cement brands we deliver – Dalmia, Concreto, Duraguard",
       "guideHeading": "Which cement for which work",
       "guide": [
         "PPC and composite cement are the usual choice for brickwork, plaster and general house work. OPC 43/53 grade is used where early strength matters, such as slabs, beams and columns. Check the grade and the BIS mark printed on the bag (IS 269 for OPC, IS 1489 for PPC).",
@@ -56,7 +56,7 @@
       "faqs": [
         {
           "question": "Which cement brands do you deliver in Ranchi?",
-          "answer": "ACC (HPC and F2R), Dalmia (including DSP and Weather365) and Concreto. The rate for each is in the table on this page."
+          "answer": "Dalmia (including DSP and Weather365), Concreto and Nuvoco Duraguard. The rate for each is in the table on this page."
         },
         {
           "question": "Can I order cement in bulk?",
@@ -77,10 +77,10 @@
       "linkLabel": "Sariya (TMT) rate",
       "guideLink": "Guide: choosing good quality TMT bars in Ranchi →",
       "intro": [
-        "Today's sariya (TMT bar) rate in Ranchi by size, per piece, straight from our live catalogue. Rungta TMT bars — a Jharkhand steel brand — in 8 mm, 10 mm, 12 mm and 16 mm for footings, columns, beams and slabs."
+        "Today's sariya (TMT bar) rate in Ranchi by size, per piece, straight from our live catalogue. Rungta TMT (a Jharkhand steel brand) and Kamdhenu TMT bars in 8 mm, 10 mm, 12 mm and 16 mm for footings, columns, beams and slabs."
       ],
       "rateHeading": "Sariya rate per piece today",
-      "productsHeading": "Sariya (TMT) sizes – Rungta 8, 10, 12, 16 mm",
+      "productsHeading": "Sariya (TMT) sizes – Rungta, Kamdhenu 8, 10, 12, 16 mm",
       "guideHeading": "Sariya rate per piece vs per kg",
       "guide": [
         "Sariya is priced per piece (one bar). To compare with a per-kg rate, divide the piece rate by the bar's weight. Weight per metre = d² ÷ 162 kg, where d is the diameter in mm: about 0.395 kg/m for 8 mm, 0.617 kg/m for 10 mm, 0.888 kg/m for 12 mm and 1.58 kg/m for 16 mm. A standard 12 m bar therefore weighs about 4.7 kg (8 mm), 7.4 kg (10 mm), 10.7 kg (12 mm) and 19 kg (16 mm). Confirm the bar length with us before you compare.",
@@ -97,7 +97,7 @@
         },
         {
           "question": "Which sariya sizes can I buy?",
-          "answer": "8 mm, 10 mm, 12 mm and 16 mm Rungta TMT bars. Pick the size on the product page before adding it to your cart."
+          "answer": "8 mm, 10 mm, 12 mm and 16 mm Rungta and Kamdhenu TMT bars. Pick the size on the product page before adding it to your cart."
         },
         {
           "question": "How much steel do I need for my house?",
@@ -204,7 +204,7 @@
       "productsHeading": "Building materials we deliver",
       "guideHeading": "What we deliver",
       "guide": [
-        "ACC, Dalmia and Concreto cement; Rungta TMT sariya in 8–16 mm; river sand (balu) by the tempo load; grey cement bricks; stone chips (gitti) in ½-inch and ¾-inch; and cover blocks.",
+        "Dalmia, Concreto and Duraguard cement; Rungta and Kamdhenu TMT sariya in 8–16 mm; river sand (balu) by the tempo load; grey cement bricks; stone chips (gitti) in ½-inch and ¾-inch; and cover blocks.",
         "Not sure how much you need? The free material calculator estimates cement, steel, sand, gitti and bricks from your built-up area."
       ],
       "priceFaq": {
@@ -214,7 +214,7 @@
       "faqs": [
         {
           "question": "What building materials can I order in Ranchi?",
-          "answer": "Cement (ACC, Dalmia, Concreto), Rungta TMT sariya, river sand (balu), grey cement bricks, gitti (stone chips) and cover blocks — by the unit or in bulk."
+          "answer": "Cement (Dalmia, Concreto, Duraguard), Rungta and Kamdhenu TMT sariya, river sand (balu), grey cement bricks, gitti (stone chips) and cover blocks — by the unit or in bulk."
         },
         {
           "question": "How do I estimate how much material I need?",

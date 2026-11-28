@@ -9,8 +9,13 @@ import { prerenderBoot } from './components/AfterHydration';
 import App, { preloadRoute } from './App';
 import { getPrerenderLocationState } from './contexts/LocationContext';
 import { addHydrationMarkers } from './utils/prerenderHydrationMarkers';
+import { markAdVisit } from './utils/adVisit';
 
 const isPrerender = navigator.userAgent === 'ReactSnap';
+
+// Flag paid-ad landings (gclid/fbclid/utm_medium=cpc) before the router can
+// change the URL; LanguagePrompt and AppDownloadPrompt read it after hydration.
+if (!isPrerender) markAdVisit();
 
 const queryClient = new QueryClient({
   defaultOptions: {

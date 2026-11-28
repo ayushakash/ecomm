@@ -23,11 +23,11 @@ export const LANDING_CONFIGS = {
     category: 'Cement',
     breadcrumb: 'Cement Rate in Ranchi',
     guideSlug: 'cement-calculation-1000-sqft-ranchi',
-    seoTitle: 'Cement Rate in Ranchi Today – ACC, Dalmia, Concreto | Chardeevari',
+    seoTitle: 'Cement Rate in Ranchi Today – Dalmia, Concreto, Duraguard | Chardeevari',
     seoDescription: (from) =>
-      `Today's cement rate in Ranchi: ACC, Dalmia, Concreto${from ? ` from ${from}` : ''}. 60-min delivery in ${AREA}. Cash on delivery.`,
+      `Today's cement rate in Ranchi: Dalmia, Concreto, Duraguard${from ? ` from ${from}` : ''}. 60-min delivery in ${AREA}. Cash on delivery.`,
     keywords:
-      'cement rate Ranchi, cement price today Ranchi, सीमेंट रेट रांची, ACC cement rate Ranchi, Dalmia cement price Ranchi, Concreto cement Ranchi, cement shop Kadru',
+      'cement rate Ranchi, cement price today Ranchi, सीमेंट रेट रांची, Dalmia cement price Ranchi, Concreto cement Ranchi, Nuvoco Duraguard cement rate Ranchi, cement shop Kadru',
   },
 
   steel: {
@@ -38,9 +38,9 @@ export const LANDING_CONFIGS = {
     guideSlug: 'best-tmt-bars-ranchi-2026',
     seoTitle: 'Sariya Rate in Ranchi Today – TMT Bar Price | Chardeevari',
     seoDescription: (from) =>
-      `Sariya (TMT bar) rate in Ranchi today: Rungta TMT 8–16 mm${from ? ` from ${from}` : ''}. 60-min delivery in ${AREA}. Cash on delivery.`,
+      `Sariya (TMT bar) rate in Ranchi today: Rungta and Kamdhenu TMT 8–16 mm${from ? ` from ${from}` : ''}. 60-min delivery in ${AREA}. Cash on delivery.`,
     keywords:
-      'sariya rate Ranchi, saria rate today Ranchi, TMT bar price Ranchi, सरिया रेट रांची, Rungta TMT Ranchi, 8mm 10mm 12mm sariya price',
+      'sariya rate Ranchi, saria rate today Ranchi, TMT bar price Ranchi, सरिया रेट रांची, Rungta TMT Ranchi, Kamdhenu TMT Ranchi, 8mm 10mm 12mm sariya price',
   },
 
   sand: {

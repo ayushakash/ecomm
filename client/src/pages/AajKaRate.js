@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import SEO from '../components/SEO/SEO';
+import StickyContactBar from '../components/StickyContactBar';
 import RateTable from '../components/rates/RateTable';
 import ServiceAreaNote from '../components/rates/ServiceAreaNote';
 import { useRateProducts } from '../hooks/useRateProducts';
@@ -26,7 +27,7 @@ const AajKaRate = () => {
     );
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 pb-20 md:pb-0">
       {/* Not during loading: a pre-data snapshot would add a second JSON-LD graph. */}
       {!isLoading && (
         <SEO
@@ -106,6 +107,8 @@ const AajKaRate = () => {
           </div>
         </section>
       </div>
+
+      <StickyContactBar />
     </div>
   );
 };
