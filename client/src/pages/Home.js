@@ -18,6 +18,7 @@ import { Link } from 'react-router-dom';
 import SEO from '../components/SEO/SEO';
 import { useBulkWhatsApp } from '../hooks/useBulkWhatsApp';
 import { AreaRequestButton } from '../components/AreaRequestModal';
+import PlayStoreBadge from '../components/PlayStoreBadge';
 import { useTranslation } from 'react-i18next';
 import { landingForCategory } from './landing/landingConfig';
 
@@ -146,6 +147,13 @@ const Home = () => {
                 <span className="text-xs font-bold text-success-300">{t('hero.fastDelivery')}</span>
               </div>
               <Link to="/aaj-ka-rate" className="text-xs sm:text-sm font-bold text-brand-300 hover:text-brand-200">{t('hero.aajKaRate')}</Link>
+            </div>
+            <div className="mt-4 flex items-center gap-3">
+              <PlayStoreBadge placement="home_hero" className="h-11 sm:h-12" />
+              <div className="min-w-0 leading-tight">
+                <p className="text-sm font-bold text-white">{t('hero.appTitle')}</p>
+                <p className="text-xs text-[#B7C0CC]">{t('hero.appLine')}</p>
+              </div>
             </div>
           </div>
         </div>

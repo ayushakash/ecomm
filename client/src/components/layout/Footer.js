@@ -13,8 +13,7 @@ import {
   UserIcon as UserIconFilled
 } from '@heroicons/react/24/solid';
 import { useTranslation } from 'react-i18next';
-import analytics from '../../services/analytics';
-import { playStoreLink } from '../../config/app';
+import PlayStoreBadge from '../PlayStoreBadge';
 import {
   BUSINESS_ADDRESS, BUSINESS_EMAIL, BUSINESS_MAPS_URL, BUSINESS_PHONE_LABEL, BUSINESS_PHONE_TEL, whatsappLink,
 } from '../../config/contact';
@@ -52,9 +51,9 @@ const Footer = ({ cartCount = 0 }) => {
 
   return (
     <>
-    {/* Site footer — all devices, static (prerendered): NAP, service area and links
-        to every rate page. Bottom padding clears the fixed mobile nav. */}
-    <footer className="border-t border-gray-200 bg-white px-4 pt-8 pb-20 md:pb-8 text-sm text-gray-600">
+    {/* Site footer — desktop only (phones use the bottom nav). Still in the
+        prerendered HTML, so crawlers see NAP and the rate-page links. */}
+    <footer className="hidden md:block border-t border-gray-200 bg-white px-4 py-8 text-sm text-gray-600">
       <div className="max-w-7xl mx-auto grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
         <div>
           <p className="text-base font-extrabold text-ink-700">Chardeevari <span lang="hi">(चारदीवारी)</span></p>
@@ -92,19 +91,8 @@ const Footer = ({ cartCount = 0 }) => {
             <li><Link to="/contact" className="hover:text-brand-600">{t('nav.contactUs')}</Link></li>
             <li><Link to="/blog" className="hover:text-brand-600">{t('nav.blog')}</Link></li>
             <li><Link to="/privacy-policy" className="hover:text-brand-600">{t('nav.privacyPolicy')}</Link></li>
-            <li>
-              <a
-                href={playStoreLink('footer')}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => analytics.trackEvent('app_download_click', { placement: 'footer' })}
-                className="inline-flex items-center gap-1.5 font-semibold text-green-700 hover:text-green-800"
-              >
-                <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
-                  <path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14z" />
-                </svg>
-                {t('footer.downloadApp')}
-              </a>
+            <li className="pt-1">
+              <PlayStoreBadge placement="footer" />
             </li>
           </ul>
         </nav>

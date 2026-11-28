@@ -52,7 +52,7 @@ const Layout = () => {
       />
 
       {/* Main content */}
-      <main className="flex-1">
+      <main className="flex-1 pb-16 md:pb-0">
         <Suspense fallback={<PageLoader />}>
           <Outlet />
           {/* Last child: its effect runs only once the page itself has hydrated */}
