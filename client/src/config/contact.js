@@ -33,10 +33,11 @@ export const BUSINESS_MAPS_URL = 'https://maps.google.com/?cid=56867566813454025
 /**
  * Opening hours (schema.org day names, 24h times). Single source for the
  * HardwareStore JSON-LD; must match the Google Business Profile hours.
- * Current value: Mon–Sat 09:00–18:00, Sunday closed.
+ * Current value: Mon–Sat 09:00–18:00, Sunday 09:00–14:00.
  */
 export const BUSINESS_HOURS = [
   { days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], opens: '09:00', closes: '18:00' },
+  { days: ['Sunday'], opens: '09:00', closes: '14:00' },
 ];
 
 /** Localities we deliver to (≈5 km around each), in display order. */

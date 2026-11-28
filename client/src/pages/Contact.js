@@ -63,7 +63,7 @@ const Contact = () => {
     <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 py-12 px-4 sm:px-6 lg:px-8">
       <SEO
         title="Contact Chardeevari – Building Materials, Kadru, Ranchi"
-        description="Chardeevari, 217, Kadru, AG Colony, Ranchi 834002. Call or WhatsApp +91 92415 14013 for today's rate. Open Mon–Sat 9 AM–6 PM. Cash on delivery."
+        description="Chardeevari, 217, Kadru, AG Colony, Ranchi 834002. Call or WhatsApp +91 92415 14013 for today's rate. Open Mon–Sat 9 AM–6 PM, Sun 9 AM–2 PM. Cash on delivery."
         keywords="Chardeevari contact, Chardeevari Kadru, building material shop Kadru Ranchi, cement shop Ranchi phone number"
       />
       <div className="max-w-7xl mx-auto">
