@@ -133,10 +133,10 @@ const ProductDetail = () => {
   const categoryLanding = landingForCategory(rawCategory);
   const schemaProduct = toSchemaProduct(product);
   const shownPrice = schemaProduct ? priceText(product) : '';
-  // Keep the title within ~60 chars where the product name allows it.
+  // Keep the title (plus the " | Chardeevari" suffix SEO adds) within ~60 chars where the name allows it.
   const productTitle = shownPrice
     ? [`${product.name} Price in Ranchi – ${shownPrice}`, `${product.name} – ${shownPrice}, Ranchi`]
-        .find((s, i, all) => s.length <= 60 || i === all.length - 1)
+        .find((s, i, all) => s.length <= 45 || i === all.length - 1)
     : `${product.name} Price in Ranchi`;
   const productDescription = `${product.name}${shownPrice ? ` at ${shownPrice} (incl. GST)` : ''} in Ranchi. 60-min delivery near Kadru, Harmu, Ashok Nagar, Doranda. Cash on delivery.`;
   const productKeywords = `${product.name} price Ranchi, ${product.name} rate Ranchi, ${categoryName} price Ranchi, ${categoryName} dealer Ranchi, ${categoryName} home delivery Ranchi`;

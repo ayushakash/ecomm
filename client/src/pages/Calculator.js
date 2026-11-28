@@ -761,7 +761,7 @@ const Calculator = () => {
   return (
     <div className="bg-gray-50">
       <SEO
-        title="Construction Material Calculator - Cement, Steel, Sand, Bricks | Ranchi"
+        title="Construction Material Calculator, Ranchi"
         description="Free construction material calculator for Ranchi. Estimate cement, steel, sand, aggregate, and brick requirements for your building project in Jharkhand."
         keywords="construction calculator Ranchi, cement calculator, building material estimate, construction cost calculator Jharkhand, steel calculator, sand calculator, brick calculator"
       />

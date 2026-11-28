@@ -23,12 +23,13 @@
     "call": "Call {{phone}}"
   },
   "aajKaRate": {
-    "seoTitle": "Aaj Ka Rate Ranchi – Cement, Sariya, Balu, Eent, Gitti | Chardeevari",
+    "seoTitle": "Aaj Ka Rate – Ranchi Cement, Sariya, Balu, Gitti",
     "seoDescription": "Today's building material rate in Ranchi: cement, sariya, balu, eent, gitti. 60-min delivery in Kadru, Harmu, Ashok Nagar, Doranda. Cash on delivery.",
     "h1": "Aaj Ka Rate – Building Material Rate in Ranchi Today",
     "hindiHeading": "आज का रेट – सीमेंट, सरिया, बालू, ईंट, गिट्टी",
     "intro": "Every building material we deliver in Ranchi, with the listed rate per unit. Rates come straight from our live catalogue — the same price shown on each product in the app and on this website.",
     "revised": "Rates last revised: {{date}}",
+    "byline": "By Chardeevari team, Ranchi",
     "loading": "Loading today's rates…",
     "unavailable": "Rates could not be loaded right now. Message us on WhatsApp for today's rate.",
     "groups": {

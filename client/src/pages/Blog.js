@@ -9,7 +9,7 @@ const Blog = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <SEO
-        title="Construction Materials Blog - Tips, Guides & News | Ranchi, Jharkhand"
+        title="Construction Blog – Ranchi Building Material Guides"
         description="Expert insights on construction materials, building tips, and industry news for Ranchi, Jharkhand. Learn about cement, sand, steel, and more."
         keywords="construction blog Ranchi, building materials guide, construction tips Jharkhand, cement guide, TMT bars guide, M-Sand information"
       />

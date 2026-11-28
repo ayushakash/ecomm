@@ -23,7 +23,7 @@ export const LANDING_CONFIGS = {
     category: 'Cement',
     breadcrumb: 'Cement Rate in Ranchi',
     guideSlug: 'cement-calculation-1000-sqft-ranchi',
-    seoTitle: 'Cement Rate in Ranchi Today – Dalmia, Concreto, Duraguard | Chardeevari',
+    seoTitle: 'Cement Rate in Ranchi Today – Dalmia, Concreto | Chardeevari',
     seoDescription: (from) =>
       `Today's cement rate in Ranchi: Dalmia, Concreto, Duraguard${from ? ` from ${from}` : ''}. 60-min delivery in ${AREA}. Cash on delivery.`,
     keywords:
@@ -73,7 +73,7 @@ export const LANDING_CONFIGS = {
     slug: 'gitti-rate-ranchi',
     category: 'aggregate',
     breadcrumb: 'Gitti Rate in Ranchi',
-    seoTitle: 'Gitti Rate in Ranchi Today – Stone Chips ½″ ¾″ | Chardeevari',
+    seoTitle: 'Gitti Rate in Ranchi Today – Stone Chips | Chardeevari',
     seoDescription: (from) =>
       `Gitti (stone chips) rate in Ranchi today, ½″ and ¾″${from ? `, from ${from}` : ''}. 60-min delivery in ${AREA}. Cash on delivery.`,
     keywords:

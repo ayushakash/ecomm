@@ -28,7 +28,8 @@ const MaterialLanding = ({ config }) => {
   const { products, isLoading, isError } = useRateProducts(category);
   const allRows = rateRows(products);
   const rows = category ? allRows : groupByCategory(allRows).flatMap((g) => g.rows);
-  const date = formatRateDate(lastRevised(products), i18n.language);
+  const revised = lastRevised(products);
+  const date = formatRateDate(revised, i18n.language);
   const unitLabel = (u) => tr(`units.${u}`, { defaultValue: u });
 
   // The "all" page summarises the cheapest rate per category; the others list every row.
@@ -70,6 +71,7 @@ const MaterialLanding = ({ config }) => {
           keywords={keywords}
           itemList={products.filter(isRateable).map(toSchemaProduct).filter(Boolean)}
           faqs={faqs}
+          dateModified={revised ? revised.toISOString() : null}
           breadcrumbs={[
             { name: 'Home', path: '/' },
             { name: breadcrumb, path: `/${slug}` },
@@ -117,6 +119,7 @@ const MaterialLanding = ({ config }) => {
           ) : (
             <p className="text-sm text-gray-500">{isLoading && !isError ? t('rates.loading') : t('rates.unavailable')}</p>
           )}
+          {date && <p className="mt-2 text-xs text-gray-500">{t('common.byline')}</p>}
         </div>
         <ServiceAreaNote className="mt-4" />
       </section>

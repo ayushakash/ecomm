@@ -47,7 +47,9 @@ export const AREA_SERVED = [
 const absolute = (src) => (/^https?:\/\//.test(src) ? src : `${SITE_URL}${src.startsWith('/') ? '' : '/'}${src}`);
 
 const BUSINESS_NODE = {
-  '@type': 'HardwareStore',
+  // Organization as well, so tools that only look for Organization (not its
+  // LocalBusiness subtypes) recognise the brand entity and its contact details.
+  '@type': ['HardwareStore', 'Organization'],
   '@id': BUSINESS_ID,
   name: BUSINESS_NAME,
   alternateName: BUSINESS_ALT_NAMES,
@@ -65,6 +67,14 @@ const BUSINESS_NODE = {
     addressRegion: BUSINESS_REGION,
     postalCode: BUSINESS_POSTCODE,
     addressCountry: 'IN',
+  },
+  contactPoint: {
+    '@type': 'ContactPoint',
+    contactType: 'customer service',
+    telephone: BUSINESS_PHONE_SCHEMA,
+    email: BUSINESS_EMAIL,
+    areaServed: 'IN',
+    availableLanguage: ['Hindi', 'English'],
   },
   geo: { '@type': 'GeoCoordinates', latitude: BUSINESS_GEO.latitude, longitude: BUSINESS_GEO.longitude },
   hasMap: BUSINESS_MAPS_URL,
@@ -99,19 +109,18 @@ const priceValidUntil = () => {
   return d.toISOString().split('T')[0];
 };
 
-const MAX_TITLE = 60;
 const MAX_DESCRIPTION = 160;
 const BRAND_SUFFIX_RE = new RegExp(`\\s*\\|\\s*${BUSINESS_NAME}\\s*$`);
 
 /** Title without a trailing " | Chardeevari" (also the BlogPosting headline). */
 const baseTitle = (title) => title.replace(BRAND_SUFFIX_RE, '');
 
-/** Brand suffix only when the result still fits in MAX_TITLE characters. */
-export const fullTitleOf = (title) => {
-  const base = baseTitle(title);
-  const branded = `${base} | ${BUSINESS_NAME}`;
-  return base.includes(BUSINESS_NAME) || branded.length > MAX_TITLE ? base : branded;
-};
+/**
+ * Every <title>/og:title ends with " | Chardeevari" (brand consistency for
+ * search and answer engines). Keep the base title ≤ ~50 chars so the whole
+ * title stays near the ~60-char snippet width.
+ */
+export const fullTitleOf = (title) => `${baseTitle(title)} | ${BUSINESS_NAME}`;
 
 /** Clips at a word boundary so the snippet ends cleanly (≤ MAX_DESCRIPTION chars). */
 export const clampDescription = (text) => {
@@ -205,13 +214,30 @@ const SEO = ({
   itemList = null, // [{ ...productNode fields, url }] -> ItemList of Products (rate tables)
   breadcrumbs = null, // [{ name, path }] -> BreadcrumbList (only with 2+ levels)
   faqs = null, // [{ question, answer }] -> FAQPage schema
-  article = null // { datePublished, dateModified, author } -> BlogPosting schema
+  article = null, // { datePublished, dateModified } -> BlogPosting schema
+  dateModified = null // ISO date of the page's last content change (e.g. latest rate update)
 }) => {
   const fullTitle = fullTitleOf(title);
   const metaDescription = clampDescription(description);
   const imageUrl = absolute(image);
+  const webPageId = `${url}#webpage`;
+  const modified = article ? article.dateModified || article.datePublished : dateModified;
 
-  const graph = [BUSINESS_NODE, WEBSITE_NODE];
+  // The page itself, written and published by the business entity.
+  const webPage = {
+    '@type': 'WebPage',
+    '@id': webPageId,
+    url,
+    name: fullTitle,
+    description: metaDescription,
+    isPartOf: { '@id': WEBSITE_ID },
+    author: { '@id': BUSINESS_ID },
+    publisher: { '@id': BUSINESS_ID },
+    ...(article && { datePublished: article.datePublished }),
+    ...(modified && { dateModified: modified }),
+  };
+
+  const graph = [BUSINESS_NODE, WEBSITE_NODE, webPage];
 
   if (product) graph.push(productNode(product, url));
 
@@ -257,10 +283,10 @@ const SEO = ({
       description: metaDescription,
       image: imageUrl,
       datePublished: article.datePublished,
-      dateModified: article.dateModified || article.datePublished,
-      author: { '@type': 'Organization', name: article.author || BUSINESS_NAME },
+      dateModified: modified,
+      author: { '@id': BUSINESS_ID },
       publisher: { '@id': BUSINESS_ID },
-      mainEntityOfPage: { '@type': 'WebPage', '@id': url },
+      mainEntityOfPage: { '@id': webPageId },
     });
   }
 
@@ -293,6 +319,8 @@ const SEO = ({
       {image === DEFAULT_IMAGE && <meta property="og:image:height" content="630" />}
       <meta property="og:site_name" content={BUSINESS_NAME} />
       <meta property="og:locale" content="en_IN" />
+      {article && <meta property="article:published_time" content={article.datePublished} />}
+      {modified && <meta property="article:modified_time" content={modified} />}
 
       {/* Twitter Card */}
       <meta name="twitter:card" content="summary_large_image" />

@@ -18,7 +18,8 @@ const AajKaRate = () => {
   const { t, i18n } = useTranslation('rates');
   const { products, isLoading, isError } = useRateProducts();
   const groups = groupByCategory(rateRows(products));
-  const date = formatRateDate(lastRevised(products), i18n.language);
+  const revised = lastRevised(products);
+  const date = formatRateDate(revised, i18n.language);
   // Each section is stamped with its own products' latest update, not the page-wide one.
   const groupDate = (category) =>
     formatRateDate(
@@ -35,6 +36,7 @@ const AajKaRate = () => {
           description={t('aajKaRate.seoDescription', { lng: 'en' })}
           keywords="aaj ka rate Ranchi, building material rate Ranchi today, cement rate Ranchi, sariya rate Ranchi, balu rate Ranchi, gitti rate Ranchi, ईंट रेट रांची"
           itemList={products.filter(isRateable).map(toSchemaProduct).filter(Boolean)}
+          dateModified={revised ? revised.toISOString() : null}
           breadcrumbs={[
             { name: 'Home', path: '/' },
             { name: 'Aaj Ka Rate', path: '/aaj-ka-rate' },
@@ -49,6 +51,7 @@ const AajKaRate = () => {
         )}
         <p className="mt-3 text-sm sm:text-base text-gray-600 leading-relaxed">{t('aajKaRate.intro')}</p>
         {date && <p className="mt-2 text-sm font-semibold text-ink-700">{t('aajKaRate.revised', { date })}</p>}
+        {date && <p className="mt-1 text-xs text-gray-500">{t('aajKaRate.byline')}</p>}
 
         <div className="mt-6 space-y-8">
           {groups.length > 0 ? (

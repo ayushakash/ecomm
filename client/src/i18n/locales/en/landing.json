@@ -25,6 +25,7 @@
   },
   "common": {
     "deliveryIntro": "Delivered in about 60 minutes from a partner store near your site, within about 5 km of Kadru, Harmu, Ashok Nagar or Doranda in Ranchi. Pay cash on delivery.",
+    "byline": "By Chardeevari team, Ranchi",
     "areaFaq": {
       "question": "Which areas of Ranchi do you deliver to?",
       "answer": "We deliver within about 5 km of Kadru, Harmu, Ashok Nagar and Doranda, usually in about 60 minutes, from a partner store near your site. We are open Monday to Saturday 9 AM – 6 PM and Sunday 9 AM – 2 PM."
@@ -36,35 +37,35 @@
   },
   "pages": {
     "cement": {
-      "h1": "Cement Rate in Ranchi Today (सीमेंट रेट)",
+      "h1": "Cement Rate in Ranchi Today – सीमेंट रेट",
       "linkLabel": "Cement rate",
       "guideLink": "Guide: how much cement a 1,000 sq ft house needs →",
       "intro": [
-        "Today's cement rate in Ranchi for Dalmia, Concreto and Duraguard cement, per 50 kg bag, straight from our live catalogue. Order a few bags or a full slab's worth."
+        "Today's cement rate in Ranchi for Dalmia, Concreto and Duraguard, per 50 kg bag, straight from our live catalogue. Order a few bags or enough for a full slab."
       ],
-      "rateHeading": "Cement rate per bag today",
-      "productsHeading": "Cement brands we deliver – Dalmia, Concreto, Duraguard",
-      "guideHeading": "Which cement for which work",
+      "rateHeading": "Rate per 50 kg bag today",
+      "productsHeading": "Brands we deliver – Dalmia, Concreto, Duraguard",
+      "guideHeading": "Which grade for which work",
       "guide": [
-        "PPC and composite cement are the usual choice for brickwork, plaster and general house work. OPC 43/53 grade is used where early strength matters, such as slabs, beams and columns. Check the grade and the BIS mark printed on the bag (IS 269 for OPC, IS 1489 for PPC).",
-        "Thumb rule: a house needs about 0.4–0.45 bags of cement per sq ft of built-up area — roughly 400–450 bags for a 1,000 sq ft single floor. Our material calculator uses 0.45 bags per sq ft and adds the footings."
+        "PPC and composite blends are the usual choice for brickwork, plaster and general house work. OPC 43/53 grade is used where early strength matters, such as slabs, beams and columns. Check the grade and the BIS mark printed on the bag (IS 269 for OPC, IS 1489 for PPC).",
+        "Thumb rule: a house needs about 0.4–0.45 bags per sq ft of built-up area — roughly 400–450 bags for a 1,000 sq ft single floor. Our material calculator uses 0.45 bags per sq ft and adds the footings."
       ],
       "priceFaq": {
         "question": "What is the cement rate in Ranchi today?",
-        "answer": "On Chardeevari the cement rate is {{range}} per bag today: {{list}}. Rates last revised {{date}}."
+        "answer": "On Chardeevari the rate is {{range}} per bag today: {{list}}. Rates last revised {{date}}."
       },
       "faqs": [
         {
-          "question": "Which cement brands do you deliver in Ranchi?",
+          "question": "Which brands do you stock in Ranchi?",
           "answer": "Dalmia (including DSP and Weather365), Concreto and Nuvoco Duraguard. The rate for each is in the table on this page."
         },
         {
-          "question": "Can I order cement in bulk?",
-          "answer": "Yes. Use the \"Bulk?\" option on any cement product or send your quantity on WhatsApp (+91 92415 14013) and we will confirm the rate and delivery time."
+          "question": "Can I order bags in bulk?",
+          "answer": "Yes. Use the \"Bulk?\" option on any product or send your quantity on WhatsApp (+91 92415 14013) and we will confirm the rate and delivery time."
         },
         {
           "question": "Which cement is best for house construction?",
-          "answer": "PPC or composite cement is commonly used for brickwork and plaster, while OPC 43/53 grade is preferred for slabs and structural work. Always buy BIS-marked bags."
+          "answer": "PPC or composite blends are commonly used for brickwork and plaster, while OPC 43/53 grade is preferred for slabs and structural work. Always buy BIS-marked bags."
         },
         {
           "question": "How many bags of cement do I need for 1000 sq ft?",
@@ -73,7 +74,7 @@
       ]
     },
     "steel": {
-      "h1": "Sariya / TMT Rate in Ranchi Today (सरिया रेट)",
+      "h1": "Sariya Rate in Ranchi Today – TMT Bar (सरिया रेट)",
       "linkLabel": "Sariya (TMT) rate",
       "guideLink": "Guide: choosing good quality TMT bars in Ranchi →",
       "intro": [
@@ -106,7 +107,7 @@
       ]
     },
     "sand": {
-      "h1": "Balu (River Sand) Rate in Ranchi (बालू रेट)",
+      "h1": "Balu Rate in Ranchi Today – River Sand (बालू रेट)",
       "linkLabel": "Balu (sand) rate",
       "guideLink": "Guide: M-sand vs river sand for construction in Jharkhand →",
       "intro": [
@@ -135,7 +136,7 @@
       ]
     },
     "bricks": {
-      "h1": "Brick (Eent) Price in Ranchi (ईंट रेट)",
+      "h1": "Brick Price in Ranchi – Grey Cement Eent (ईंट रेट)",
       "linkLabel": "Brick (eent) price",
       "intro": [
         "Today's eent price in Ranchi: grey cement bricks per piece, straight from our live catalogue. For boundary walls, partition walls and full builds."
@@ -167,7 +168,7 @@
       ]
     },
     "gitti": {
-      "h1": "Gitti (Stone Chips) Rate in Ranchi (गिट्टी रेट)",
+      "h1": "Gitti Rate in Ranchi Today – Stone Chips (गिट्टी रेट)",
       "linkLabel": "Gitti rate",
       "intro": [
         "Today's gitti rate in Ranchi: stone chips in ½-inch and ¾-inch sizes, delivered by the auto load, straight from our live catalogue."
