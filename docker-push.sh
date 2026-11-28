@@ -39,7 +39,7 @@ echo "✅ Backend image built successfully"
 
 # Build Frontend
 echo "📦 Building frontend image..."
-docker build -t $DOCKER_USERNAME/$FRONTEND_IMAGE:$VERSION ./client
+docker build --build-arg PRERENDER_STAMP="$(date +%s)" -t $DOCKER_USERNAME/$FRONTEND_IMAGE:$VERSION ./client
 echo "✅ Frontend image built successfully"
 
 # Also tag as 'latest' if a version was specified
