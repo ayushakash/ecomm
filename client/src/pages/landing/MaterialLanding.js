@@ -79,10 +79,10 @@ const MaterialLanding = ({ config }) => {
         />
       )}
 
-      {/* Hero */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+      {/* Hero: title only, so the rate table is visible on the first phone screen (ad visitors bounced before scrolling). */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
         <div
-          className="relative overflow-hidden rounded-[22px] text-white px-5 py-7 sm:px-9 sm:py-10 shadow-[0_16px_30px_-16px_rgba(30,42,58,0.6)]"
+          className="relative overflow-hidden rounded-[22px] text-white px-5 py-5 sm:px-9 sm:py-8 shadow-[0_16px_30px_-16px_rgba(30,42,58,0.6)]"
           style={{ background: 'radial-gradient(120% 140% at 85% 0%,#2C3E54 0%,#1E2A3A 55%)' }}
         >
           <div
@@ -93,27 +93,15 @@ const MaterialLanding = ({ config }) => {
             <span className="inline-flex items-center gap-1.5 bg-brand-500/15 border border-brand-500/40 text-brand-300 text-[11px] font-bold px-2.5 py-1.5 rounded-full tracking-wide">
               {t('hero.badge')}
             </span>
-            <h1 className="mt-3 text-2xl sm:text-4xl font-extrabold leading-tight tracking-tight">{page('h1')}</h1>
-            {Array.isArray(intro) && intro.map((para, i) => (
-              <p key={i} className="mt-3 text-sm sm:text-base text-[#B7C0CC] leading-relaxed">{para}</p>
-            ))}
-            <p className="mt-3 text-sm sm:text-base text-[#B7C0CC] leading-relaxed">{t('common.deliveryIntro')}</p>
-            <div className="mt-5 flex flex-wrap gap-3">
-              <Link to="/aaj-ka-rate" className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold shadow-[0_8px_18px_-8px_rgba(241,140,52,0.85)] transition-colors">
-                {t('cta.aajKaRate')}
-              </Link>
-              <Link to="/calculator" className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-sm font-bold transition-colors">
-                {t('cta.calculator')}
-              </Link>
-            </div>
+            <h1 className="mt-3 text-xl sm:text-4xl font-extrabold leading-tight tracking-tight">{page('h1')}</h1>
           </div>
         </div>
       </div>
 
       {/* Dated rate table (crawlable; filled from the products query at prerender) */}
-      <section className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
-        <h2 className="text-xl sm:text-2xl font-extrabold text-ink-700 tracking-tight">{page('rateHeading')}</h2>
-        <div className="mt-3">
+      <section className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+        <h2 className="text-lg sm:text-2xl font-extrabold text-ink-700 tracking-tight">{page('rateHeading')}</h2>
+        <div className="mt-2">
           {rows.length > 0 ? (
             <RateTable rows={rows} caption={date ? tr('table.caption', { date }) : undefined} />
           ) : (
@@ -122,6 +110,22 @@ const MaterialLanding = ({ config }) => {
           {date && <p className="mt-2 text-xs text-gray-500">{t('common.byline')}</p>}
         </div>
         <ServiceAreaNote className="mt-4" />
+      </section>
+
+      {/* Intro + links, after the rates */}
+      <section className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+        {Array.isArray(intro) && intro.map((para, i) => (
+          <p key={i} className="mt-3 first:mt-0 text-sm sm:text-base text-gray-600 leading-relaxed">{para}</p>
+        ))}
+        <p className="mt-3 text-sm sm:text-base text-gray-600 leading-relaxed">{t('common.deliveryIntro')}</p>
+        <div className="mt-5 flex flex-wrap gap-3">
+          <Link to="/aaj-ka-rate" className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold shadow-[0_8px_18px_-8px_rgba(241,140,52,0.85)] transition-colors">
+            {t('cta.aajKaRate')}
+          </Link>
+          <Link to="/calculator" className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-white hover:bg-gray-50 border border-[#E7E9ED] text-ink-700 text-sm font-bold transition-colors">
+            {t('cta.calculator')}
+          </Link>
+        </div>
       </section>
 
       {/* Products */}

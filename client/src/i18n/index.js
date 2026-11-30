@@ -47,11 +47,14 @@ function loadLanguage(lng) {
   return loading[lng];
 }
 
+// `?lang=hi` (e.g. on ad links) wins over the saved choice and is remembered.
+const fromUrl = new URLSearchParams(window.location.search).get('lang');
 const stored = (() => {
   try {
+    if (SUPPORTED.includes(fromUrl)) localStorage.setItem(STORAGE_KEY, fromUrl);
     return localStorage.getItem(STORAGE_KEY);
   } catch {
-    return null;
+    return fromUrl;
   }
 })();
 
