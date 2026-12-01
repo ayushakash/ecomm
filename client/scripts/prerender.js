@@ -43,6 +43,7 @@ const PRICE_PAGES = [
   '/gitti-rate-ranchi',
   '/construction-materials-ranchi',
   '/ranchi/concreto-cement-price',
+  '/ranchi/ultratech-cement-price',
   '/ranchi/rungta-sariya-price',
   '/ranchi/duraguard-cement-price',
   '/ranchi/dalmia-cement-price',

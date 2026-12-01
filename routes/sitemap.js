@@ -22,6 +22,7 @@ const STATIC_PATHS = [
   { path: '/construction-materials-ranchi', prices: true },
   // Brand rate pages (BRAND_CONFIGS in landingConfig.js)
   { path: '/ranchi/concreto-cement-price', prices: true },
+  { path: '/ranchi/ultratech-cement-price', prices: true },
   { path: '/ranchi/rungta-sariya-price', prices: true },
   { path: '/ranchi/duraguard-cement-price', prices: true },
   { path: '/ranchi/dalmia-cement-price', prices: true },

@@ -49,9 +49,9 @@ export const LANDING_CONFIGS = {
     guideSlug: 'cement-calculation-1000-sqft-ranchi',
     seoTitle: 'Cement Rate in Ranchi Today – Concreto, Dalmia',
     seoDescription: (from) =>
-      `Cement price in Ranchi today${from ? ` from ${from} (50 kg)` : ''}: Concreto, Dalmia, Duraguard. ${DELIVERY}`,
+      `Cement price in Ranchi today${from ? ` from ${from}` : ''}: UltraTech, Concreto, Dalmia, Duraguard. ${DELIVERY}`,
     keywords:
-      'cement rate in Ranchi, cement price in Ranchi, cement price today Ranchi, Concreto cement price Ranchi, Dalmia cement price Ranchi, Duraguard cement price Ranchi, cement shop Kadru',
+      'cement rate in Ranchi, cement price in Ranchi, cement price today Ranchi, UltraTech cement price Ranchi, Concreto cement price Ranchi, Dalmia cement price Ranchi, Duraguard cement price Ranchi, cement shop Kadru',
   },
 
   steel: {
@@ -137,6 +137,21 @@ export const BRAND_CONFIGS = {
       'Concreto cement price in Ranchi, Concreto cement price, Concreto cement, Nuvoco Concreto Ranchi, Concreto cement rate today',
   },
 
+  ultratech: {
+    key: 'ultratech',
+    slug: 'ranchi/ultratech-cement-price',
+    category: 'Cement',
+    brand: /ultra\s?tech/i,
+    parent: 'cement',
+    breadcrumb: 'UltraTech Cement Price',
+    guideSlug: 'cement-calculation-1000-sqft-ranchi',
+    seoTitle: 'UltraTech Cement Price in Ranchi Today',
+    seoDescription: (from) =>
+      `UltraTech cement price in Ranchi today${from ? `: ${from} (50 kg)` : ''}. ${DELIVERY}`,
+    keywords:
+      'UltraTech cement price, UltraTech cement price in Ranchi, UltraTech cement rate today, UltraTech cement near me, UltraTech cement shop Ranchi',
+  },
+
   rungta: {
     key: 'rungta',
     slug: 'ranchi/rungta-sariya-price',
@@ -185,7 +200,7 @@ export const BRAND_CONFIGS = {
   },
 };
 
-/** Brand pages under a pillar key ("cement" → Concreto, Duraguard, Dalmia). */
+/** Brand pages under a pillar key ("cement" → Concreto, UltraTech, Duraguard, Dalmia). */
 export const brandsOf = (parentKey) => Object.values(BRAND_CONFIGS).filter((c) => c.parent === parentKey);
 
 /** Landing config for a live category name (e.g. "cement", "aggregate"), or undefined. */

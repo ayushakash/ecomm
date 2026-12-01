@@ -42,14 +42,14 @@
   },
   "pages": {
     "cement": {
-      "h1": "Cement Rate in Ranchi Today – Concreto, Dalmia, Duraguard",
+      "h1": "Cement Rate in Ranchi Today – UltraTech, Concreto, Dalmia, Duraguard",
       "linkLabel": "Cement rate in Ranchi",
       "guideLink": "Guide: how much cement a 1,000 sq ft house needs →",
       "intro": [
-        "Today's cement price in Ranchi for Concreto, Dalmia and Duraguard, per 50 kg bag, straight from our live catalogue. Order a few bags or enough for a full slab."
+        "Today's cement price in Ranchi for UltraTech, Concreto, Dalmia and Duraguard, per 50 kg bag, straight from our live catalogue. Order a few bags or enough for a full slab."
       ],
       "rateHeading": "Rate per 50 kg bag today",
-      "productsHeading": "Brands we deliver – Concreto, Dalmia, Duraguard",
+      "productsHeading": "Brands we deliver – UltraTech, Concreto, Dalmia, Duraguard",
       "guideHeading": "Which grade for which work",
       "guide": [
         "PPC and composite blends are the usual choice for brickwork, plaster and general house work. OPC 43/53 grade is used where early strength matters, such as slabs, beams and columns. Check the grade and the BIS mark printed on the bag (IS 269 for OPC, IS 1489 for PPC).",
@@ -62,7 +62,7 @@
       "faqs": [
         {
           "question": "Which brands do you stock in Ranchi?",
-          "answer": "Dalmia (including DSP and Weather365), Concreto and Nuvoco Duraguard. The rate for each is in the table on this page."
+          "answer": "UltraTech, Dalmia (including DSP and Weather365), Concreto and Nuvoco Duraguard. The rate for each is in the table on this page."
         },
         {
           "question": "Can I order bags in bulk?",
@@ -214,7 +214,7 @@
       "productsHeading": "Building materials we deliver",
       "guideHeading": "What we deliver",
       "guide": [
-        "Dalmia, Concreto and Duraguard cement; Rungta and Kamdhenu TMT sariya in 8–16 mm; river sand (balu) by the tempo load; grey fly ash (cement) bricks; stone chips (gitti) in ½-inch and ¾-inch; and cover blocks.",
+        "UltraTech, Dalmia, Concreto and Duraguard cement; Rungta and Kamdhenu TMT sariya in 8–16 mm; river sand (balu) by the tempo load; grey fly ash (cement) bricks; stone chips (gitti) in ½-inch and ¾-inch; and cover blocks.",
         "Not sure how much you need? The free material calculator estimates cement, steel, sand, gitti and bricks from your built-up area."
       ],
       "priceFaq": {
@@ -224,7 +224,7 @@
       "faqs": [
         {
           "question": "What building materials can I order in Ranchi?",
-          "answer": "Cement (Dalmia, Concreto, Duraguard), Rungta and Kamdhenu TMT sariya, river sand (balu), grey fly ash (cement) bricks, gitti (stone chips) and cover blocks — by the unit or in bulk."
+          "answer": "Cement (UltraTech, Dalmia, Concreto, Duraguard), Rungta and Kamdhenu TMT sariya, river sand (balu), grey fly ash (cement) bricks, gitti (stone chips) and cover blocks — by the unit or in bulk."
         },
         {
           "question": "How do I estimate how much material I need?",
@@ -320,6 +320,39 @@
         {
           "question": "Can I order Duraguard cement in bulk?",
           "answer": "Yes. Use the \"Bulk?\" option on the product or send your quantity on WhatsApp (+91 92415 14013) and we will confirm the rate and delivery time."
+        }
+      ]
+    },
+    "ultratech": {
+      "h1": "UltraTech Cement Price in Ranchi Today",
+      "linkLabel": "UltraTech cement price",
+      "guideLink": "Guide: how much cement a 1,000 sq ft house needs →",
+      "intro": [
+        "Today's UltraTech cement price in Ranchi, per 50 kg bag, straight from our live catalogue. Genuine UltraTech bags delivered from a partner store near your site."
+      ],
+      "rateHeading": "UltraTech cement rate per bag today",
+      "productsHeading": "UltraTech cement – 50 kg bag",
+      "guideHeading": "Buying UltraTech cement",
+      "guide": [
+        "UltraTech is made by UltraTech Cement Ltd, part of the Aditya Birla Group. Check the cement type and the BIS mark printed on the bag before use.",
+        "Thumb rule: a house needs about 0.4–0.45 bags of cement per sq ft of built-up area — roughly 400–450 bags for a 1,000 sq ft single floor. Our material calculator uses 0.45 bags per sq ft and adds the footings."
+      ],
+      "priceFaq": {
+        "question": "What is the UltraTech cement price in Ranchi today?",
+        "answer": "On Chardeevari UltraTech cement costs {{list}} today. Rates last revised {{date}}."
+      },
+      "faqs": [
+        {
+          "question": "Which company makes UltraTech cement?",
+          "answer": "UltraTech Cement Ltd, an Aditya Birla Group company. We deliver UltraTech cement in 50 kg bags in Ranchi."
+        },
+        {
+          "question": "Can I order UltraTech cement in bulk?",
+          "answer": "Yes. Use the \"Bulk?\" option on the product or send your quantity on WhatsApp (+91 92415 14013) and we will confirm the rate and delivery time."
+        },
+        {
+          "question": "Which other cement brands do you stock?",
+          "answer": "Concreto, Dalmia (PPC, DSP, Weather365) and Nuvoco Duraguard. All rates are on our cement rate page."
         }
       ]
     },

@@ -54,7 +54,7 @@ const BUSINESS_NODE = {
   name: BUSINESS_NAME,
   alternateName: BUSINESS_ALT_NAMES,
   description:
-    'Building-materials delivery in Ranchi: cement, TMT sariya, balu (river sand), grey fly ash (cement) bricks and gitti (stone chips), delivered in about 60 minutes by partner stores within about 5 km of Kadru, Harmu, Ashok Nagar and Doranda. Cash on delivery.',
+    'Building-materials delivery in Ranchi: cement (UltraTech, Dalmia, Concreto, Duraguard), TMT sariya, balu (river sand), grey fly ash (cement) bricks and gitti (stone chips), delivered in about 60 minutes by partner stores within about 5 km of Kadru, Harmu, Ashok Nagar and Doranda. Cash on delivery.',
   url: `${SITE_URL}/`,
   logo: { '@type': 'ImageObject', url: `${SITE_URL}/logo512.png`, width: 512, height: 512 },
   image: `${SITE_URL}${DEFAULT_IMAGE}`,

@@ -58,7 +58,7 @@ export const blogPosts = [
       },
 
       { type: 'h2', text: 'Cement price in Ranchi' },
-      { type: 'p', text: 'The per-bag cement rate changes with brand, grade and the market, so it is not printed here. Chardeevari lists the current rate for Dalmia, Concreto and Duraguard cement on its [cement rate in Ranchi](/cement-price-ranchi) page, and every material on [aaj ka rate](/aaj-ka-rate). Multiply your bag count by that rate to get your cement cost.' },
+      { type: 'p', text: 'The per-bag cement rate changes with brand, grade and the market, so it is not printed here. Chardeevari lists the current rate for UltraTech, Dalmia, Concreto and Duraguard cement on its [cement rate in Ranchi](/cement-price-ranchi) page, and every material on [aaj ka rate](/aaj-ka-rate). Multiply your bag count by that rate to get your cement cost.' },
       {
         type: 'table',
         headers: ['Quantity', 'How to estimate the cost'],
@@ -76,7 +76,7 @@ export const blogPosts = [
     ],
     faqs: [
       { question: 'How many bags of cement are required for a 1000 sq ft house?', answer: 'A 1000 sq ft single-floor house needs approximately 400 to 450 bags of cement, based on the thumb rule of 0.4–0.45 bags per square foot covering all construction stages.' },
-      { question: 'What is the cement price in Ranchi today?', answer: 'It changes with brand and market. Chardeevari publishes today\'s per-bag rate for Dalmia, Concreto and Duraguard cement on chardeevari.in/cement-price-ranchi, with delivery in about 60 minutes near Kadru, Harmu, Ashok Nagar and Doranda.' },
+      { question: 'What is the cement price in Ranchi today?', answer: 'It changes with brand and market. Chardeevari publishes today\'s per-bag rate for UltraTech, Dalmia, Concreto and Duraguard cement on chardeevari.in/cement-price-ranchi, with delivery in about 60 minutes near Kadru, Harmu, Ashok Nagar and Doranda.' },
       { question: 'Which cement is best for house construction?', answer: 'PPC (Portland Pozzolana Cement) is commonly preferred for residential construction in India for durability and workability, while OPC 53 grade is used where higher early strength is needed. Always choose ISI/BIS-marked cement.' },
       { question: 'How do I calculate cement for two floors?', answer: 'Multiply the per-floor estimate by the number of floors. For 1000 sq ft per floor over two floors, that is roughly 800–900 bags, plus extra for foundation footings.' },
     ],

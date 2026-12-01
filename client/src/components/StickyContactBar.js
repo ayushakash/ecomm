@@ -2,7 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { BUSINESS_PHONE_TEL, whatsappLink } from '../config/contact';
 
-const MESSAGE_KEYS = ['cement', 'steel', 'sand', 'bricks', 'gitti', 'concreto', 'rungta', 'duraguard', 'dalmia'];
+const MESSAGE_KEYS = ['cement', 'steel', 'sand', 'bricks', 'gitti', 'concreto', 'ultratech', 'rungta', 'duraguard', 'dalmia'];
 
 /**
  * Mobile-only WhatsApp / Call bar pinned just above the bottom tab nav (h-16) on
