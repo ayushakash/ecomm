@@ -2,7 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { BUSINESS_PHONE_TEL, whatsappLink } from '../config/contact';
 
-const MESSAGE_KEYS = ['cement', 'steel', 'sand', 'bricks', 'gitti'];
+const MESSAGE_KEYS = ['cement', 'steel', 'sand', 'bricks', 'gitti', 'concreto', 'rungta', 'duraguard', 'dalmia'];
 
 /**
  * Mobile-only WhatsApp / Call bar pinned just above the bottom tab nav (h-16) on
@@ -10,7 +10,7 @@ const MESSAGE_KEYS = ['cement', 'steel', 'sand', 'bricks', 'gitti'];
  * bottom padding (pb-20 md:pb-0) so its last content isn't hidden behind it.
  * Clicks on the wa.me / tel: links are tracked by analytics.trackContactClicks.
  *
- * @param {string} [material] landing config key ("cement", "steel", …); other
+ * @param {string} [material] landing/brand config key ("cement", "concreto", …); other
  *   values / none use the generic "building material" WhatsApp message.
  */
 const StickyContactBar = ({ material }) => {

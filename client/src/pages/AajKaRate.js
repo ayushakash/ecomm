@@ -8,7 +8,7 @@ import ServiceAreaNote from '../components/rates/ServiceAreaNote';
 import { useRateProducts } from '../hooks/useRateProducts';
 import { rateRows, isRateable, groupByCategory, lastRevised, formatRateDate, CATEGORY_ORDER } from '../utils/rates';
 import { toSchemaProduct } from '../utils/productSchema';
-import { landingForCategory } from './landing/landingConfig';
+import { landingForCategory, fromPrice } from './landing/landingConfig';
 import { whatsappLink } from '../config/contact';
 import { playStoreLink } from '../config/app';
 import analytics from '../services/analytics';
@@ -17,7 +17,14 @@ import analytics from '../services/analytics';
 const AajKaRate = () => {
   const { t, i18n } = useTranslation('rates');
   const { products, isLoading, isError } = useRateProducts();
-  const groups = groupByCategory(rateRows(products));
+  const allRows = rateRows(products);
+  const groups = groupByCategory(allRows);
+  // English meta (prerendered): the lowest live rate per main material.
+  const metaPrices = [
+    fromPrice(allRows, 'cement', 'cement'),
+    fromPrice(allRows, 'steel', 'sariya'),
+    fromPrice(allRows, 'sand', 'balu'),
+  ].filter(Boolean).join(', ') || 'cement, sariya, balu';
   const revised = lastRevised(products);
   const date = formatRateDate(revised, i18n.language);
   // Each section is stamped with its own products' latest update, not the page-wide one.
@@ -33,7 +40,7 @@ const AajKaRate = () => {
       {!isLoading && (
         <SEO
           title={t('aajKaRate.seoTitle', { lng: 'en' })}
-          description={t('aajKaRate.seoDescription', { lng: 'en' })}
+          description={t('aajKaRate.seoDescription', { lng: 'en', prices: metaPrices })}
           keywords="aaj ka rate Ranchi, building material rate Ranchi today, cement rate Ranchi, sariya rate Ranchi, balu rate Ranchi, gitti rate Ranchi, ईंट रेट रांची"
           itemList={products.filter(isRateable).map(toSchemaProduct).filter(Boolean)}
           dateModified={revised ? revised.toISOString() : null}

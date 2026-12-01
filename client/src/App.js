@@ -7,13 +7,16 @@ import { CartProvider } from './contexts/CartContext';
 import { LocationProvider } from './contexts/LocationContext';
 import GoogleOneTap from './components/GoogleOneTap';
 import analytics from './services/analytics';
-import { LANDING_CONFIGS } from './pages/landing/landingConfig';
+import { LANDING_CONFIGS, BRAND_CONFIGS } from './pages/landing/landingConfig';
 import NotFound from './pages/NotFound';
 
 // Layout Components (not lazy — needed immediately)
 import Layout from './components/layout/Layout';
 import AdminLayout from './components/layout/AdminLayout';
 import MerchantLayout from './components/layout/MerchantLayout';
+
+// Material + brand landing pages, all rendered by <MaterialLanding>.
+const LANDING_PAGES = [...Object.values(LANDING_CONFIGS), ...Object.values(BRAND_CONFIGS)];
 
 /**
  * React.lazy page that can also be loaded ahead of render. index.js preloads the
@@ -62,7 +65,7 @@ const PRERENDERED_PAGES = [
   ['/blog/:slug', BlogPost],
   ['/about', About],
   ['/aaj-ka-rate', AajKaRate],
-  ...Object.values(LANDING_CONFIGS).map((c) => [`/${c.slug}`, MaterialLanding]),
+  ...LANDING_PAGES.map((c) => [`/${c.slug}`, MaterialLanding]),
 ];
 
 /** Load the page chunk for `pathname` (resolves immediately if none). */
@@ -154,8 +157,8 @@ function AppRoutes() {
           <Route path="blog/:slug" element={<BlogPost />} />
           <Route path="about" element={<About />} />
           <Route path="aaj-ka-rate" element={<AajKaRate />} />
-          {/* SEO landing pages — high-intent Ranchi material searches (slugs from landingConfig.js) */}
-          {Object.values(LANDING_CONFIGS).map((config) => (
+          {/* SEO landing pages — high-intent Ranchi material and brand searches (slugs from landingConfig.js) */}
+          {LANDING_PAGES.map((config) => (
             <Route key={config.slug} path={config.slug} element={<MaterialLanding config={config} />} />
           ))}
           {/* Unknown URLs: real "not found" page (noindex), never a redirect to home */}

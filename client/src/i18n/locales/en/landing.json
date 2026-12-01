@@ -1,6 +1,7 @@
 {
   "hero": {
-    "badge": "⚡ About 60-min delivery · Cash on delivery"
+    "badge": "⚡ About 60-min delivery · Cash on delivery",
+    "rateLine": "Today from {{price}} · rates revised {{date}}"
   },
   "cta": {
     "browseAll": "Browse all products",
@@ -23,6 +24,10 @@
     "title": "More building material rates in Ranchi",
     "aajKaRate": "Aaj ka rate (all materials)"
   },
+  "brand": {
+    "parentLink": "Compare all brands: {{label}} →",
+    "brandsTitle": "Rate by brand"
+  },
   "common": {
     "deliveryIntro": "Delivered in about 60 minutes from a partner store near your site, within about 5 km of Kadru, Harmu, Ashok Nagar or Doranda in Ranchi. Pay cash on delivery.",
     "byline": "By Chardeevari team, Ranchi",
@@ -37,14 +42,14 @@
   },
   "pages": {
     "cement": {
-      "h1": "Cement Rate in Ranchi Today – सीमेंट रेट",
-      "linkLabel": "Cement rate",
+      "h1": "Cement Rate in Ranchi Today – Concreto, Dalmia, Duraguard",
+      "linkLabel": "Cement rate in Ranchi",
       "guideLink": "Guide: how much cement a 1,000 sq ft house needs →",
       "intro": [
-        "Today's cement rate in Ranchi for Dalmia, Concreto and Duraguard, per 50 kg bag, straight from our live catalogue. Order a few bags or enough for a full slab."
+        "Today's cement price in Ranchi for Concreto, Dalmia and Duraguard, per 50 kg bag, straight from our live catalogue. Order a few bags or enough for a full slab."
       ],
       "rateHeading": "Rate per 50 kg bag today",
-      "productsHeading": "Brands we deliver – Dalmia, Concreto, Duraguard",
+      "productsHeading": "Brands we deliver – Concreto, Dalmia, Duraguard",
       "guideHeading": "Which grade for which work",
       "guide": [
         "PPC and composite blends are the usual choice for brickwork, plaster and general house work. OPC 43/53 grade is used where early strength matters, such as slabs, beams and columns. Check the grade and the BIS mark printed on the bag (IS 269 for OPC, IS 1489 for PPC).",
@@ -74,8 +79,8 @@
       ]
     },
     "steel": {
-      "h1": "Sariya Rate in Ranchi Today – TMT Bar (सरिया रेट)",
-      "linkLabel": "Sariya (TMT) rate",
+      "h1": "Sariya Rate in Ranchi Today – Rungta & Kamdhenu TMT Bar",
+      "linkLabel": "Sariya rate in Ranchi",
       "guideLink": "Guide: choosing good quality TMT bars in Ranchi →",
       "intro": [
         "Today's sariya (TMT bar) rate in Ranchi by size, per piece, straight from our live catalogue. Rungta TMT (a Jharkhand steel brand) and Kamdhenu TMT bars in 8 mm, 10 mm, 12 mm and 16 mm for footings, columns, beams and slabs."
@@ -107,8 +112,8 @@
       ]
     },
     "sand": {
-      "h1": "Balu Rate in Ranchi Today – River Sand (बालू रेट)",
-      "linkLabel": "Balu (sand) rate",
+      "h1": "Balu Rate in Ranchi Today – River Sand Price",
+      "linkLabel": "Balu rate in Ranchi",
       "guideLink": "Guide: M-sand vs river sand for construction in Jharkhand →",
       "intro": [
         "Today's balu rate in Ranchi: river sand delivered by the tempo load, straight from our live catalogue. Used for plaster, brickwork mortar and concrete."
@@ -136,26 +141,30 @@
       ]
     },
     "bricks": {
-      "h1": "Brick Price in Ranchi – Grey Cement Eent (ईंट रेट)",
-      "linkLabel": "Brick (eent) price",
+      "h1": "Fly Ash Bricks & Cement Bricks Price in Ranchi",
+      "linkLabel": "Fly ash bricks rate in Ranchi",
       "intro": [
-        "Today's eent price in Ranchi: grey cement bricks per piece, straight from our live catalogue. For boundary walls, partition walls and full builds."
+        "Today's bricks rate in Ranchi: grey fly ash bricks (cement bricks, cement wali eent) per piece, straight from our live catalogue. For boundary walls, partition walls and full builds."
       ],
-      "rateHeading": "Brick price per piece today",
-      "productsHeading": "Grey cement bricks (eent)",
+      "rateHeading": "Fly ash bricks price per piece today",
+      "productsHeading": "Fly ash bricks (grey cement bricks, cement wali eent)",
       "guideHeading": "How many bricks do you need?",
       "guide": [
-        "We supply grey cement bricks only; we do not sell red clay bricks at the moment.",
+        "We supply grey fly ash bricks, also called cement bricks or cement wali eent; we do not sell red clay bricks at the moment.",
         "Per sq ft of wall: about 5 bricks for a 4.5-inch wall and about 10 for a 9-inch wall, for a standard 9 × 4.5 × 3-inch brick with 10 mm mortar. Add about 5% for breakage. For a whole house, our material calculator uses about 7.5 bricks per sq ft of built-up area."
       ],
       "priceFaq": {
-        "question": "What is the brick price in Ranchi today?",
-        "answer": "On Chardeevari grey cement bricks cost {{list}} today. Rates last revised {{date}}."
+        "question": "What is the fly ash bricks rate in Ranchi today?",
+        "answer": "On Chardeevari grey fly ash bricks (cement bricks) cost {{list}} today. Rates last revised {{date}}."
       },
       "faqs": [
         {
+          "question": "Are your grey cement bricks fly ash bricks?",
+          "answer": "Yes. Our grey bricks are fly ash bricks, also sold as cement bricks or cement wali eent. It is one product at one price per piece."
+        },
+        {
           "question": "Do you sell red bricks?",
-          "answer": "Not at the moment. We deliver grey cement bricks only."
+          "answer": "Not at the moment. We deliver grey fly ash (cement) bricks only."
         },
         {
           "question": "Can I order bricks in bulk?",
@@ -168,8 +177,8 @@
       ]
     },
     "gitti": {
-      "h1": "Gitti Rate in Ranchi Today – Stone Chips (गिट्टी रेट)",
-      "linkLabel": "Gitti rate",
+      "h1": "Gitti Rate in Ranchi Today – Stone Chips Price",
+      "linkLabel": "Gitti rate in Ranchi",
       "intro": [
         "Today's gitti rate in Ranchi: stone chips in ½-inch and ¾-inch sizes, delivered by the auto load, straight from our live catalogue."
       ],
@@ -196,16 +205,16 @@
       ]
     },
     "all": {
-      "h1": "Building Material Shop in Ranchi – Delivered in 60 Min",
-      "linkLabel": "All building materials",
+      "h1": "Construction Material Supplier in Ranchi – Cement, Sariya, Balu, Eent",
+      "linkLabel": "Construction material supplier in Ranchi",
       "intro": [
-        "Chardeevari (चारदीवारी) is a Ranchi building-material delivery service: cement, sariya (TMT), balu, cement eent and gitti, ordered online or on WhatsApp at today's listed rate."
+        "Chardeevari (चारदीवारी) is a Ranchi building-material delivery service: cement, sariya (TMT), balu, fly ash eent and gitti, ordered online or on WhatsApp at today's listed rate."
       ],
       "rateHeading": "Building material rate in Ranchi today",
       "productsHeading": "Building materials we deliver",
       "guideHeading": "What we deliver",
       "guide": [
-        "Dalmia, Concreto and Duraguard cement; Rungta and Kamdhenu TMT sariya in 8–16 mm; river sand (balu) by the tempo load; grey cement bricks; stone chips (gitti) in ½-inch and ¾-inch; and cover blocks.",
+        "Dalmia, Concreto and Duraguard cement; Rungta and Kamdhenu TMT sariya in 8–16 mm; river sand (balu) by the tempo load; grey fly ash (cement) bricks; stone chips (gitti) in ½-inch and ¾-inch; and cover blocks.",
         "Not sure how much you need? The free material calculator estimates cement, steel, sand, gitti and bricks from your built-up area."
       ],
       "priceFaq": {
@@ -215,11 +224,131 @@
       "faqs": [
         {
           "question": "What building materials can I order in Ranchi?",
-          "answer": "Cement (Dalmia, Concreto, Duraguard), Rungta and Kamdhenu TMT sariya, river sand (balu), grey cement bricks, gitti (stone chips) and cover blocks — by the unit or in bulk."
+          "answer": "Cement (Dalmia, Concreto, Duraguard), Rungta and Kamdhenu TMT sariya, river sand (balu), grey fly ash (cement) bricks, gitti (stone chips) and cover blocks — by the unit or in bulk."
         },
         {
           "question": "How do I estimate how much material I need?",
           "answer": "Use the free material calculator: enter your built-up area and it estimates cement, steel, sand, gitti and bricks."
+        }
+      ]
+    },
+    "concreto": {
+      "h1": "Concreto Cement Price in Ranchi Today",
+      "linkLabel": "Concreto cement price",
+      "guideLink": "Guide: how much cement a 1,000 sq ft house needs →",
+      "intro": [
+        "Today's Concreto cement price in Ranchi, per 50 kg bag, straight from our live catalogue. Concreto is a Nuvoco cement brand; we deliver genuine bags from a partner store near your site."
+      ],
+      "rateHeading": "Concreto cement rate per bag today",
+      "productsHeading": "Concreto cement",
+      "guideHeading": "Where Concreto is used",
+      "guide": [
+        "Concreto is used for RCC work such as slabs, beams and columns, and for plaster, brickwork and general concrete. Check the grade and the BIS mark printed on the bag.",
+        "Thumb rule: a house needs about 0.4–0.45 bags of cement per sq ft of built-up area — roughly 400–450 bags for a 1,000 sq ft single floor. Our material calculator uses 0.45 bags per sq ft and adds the footings."
+      ],
+      "priceFaq": {
+        "question": "What is the Concreto cement price in Ranchi today?",
+        "answer": "On Chardeevari Concreto cement costs {{list}} today. Rates last revised {{date}}."
+      },
+      "faqs": [
+        {
+          "question": "Who makes Concreto cement?",
+          "answer": "Concreto is made by Nuvoco Vistas, the company that also makes Duraguard cement. We stock both."
+        },
+        {
+          "question": "Can I order Concreto cement in bulk?",
+          "answer": "Yes. Use the \"Bulk?\" option on the product or send your quantity on WhatsApp (+91 92415 14013) and we will confirm the rate and delivery time."
+        }
+      ]
+    },
+    "rungta": {
+      "h1": "Rungta TMT Sariya Price in Ranchi Today – 8, 10, 12, 16 mm",
+      "linkLabel": "Rungta sariya price",
+      "guideLink": "Guide: choosing good quality TMT bars in Ranchi →",
+      "intro": [
+        "Today's Rungta TMT sariya price in Ranchi for each size, per piece (one bar), straight from our live catalogue. Rungta is a Jharkhand steel brand; we stock 8 mm, 10 mm, 12 mm and 16 mm bars."
+      ],
+      "rateHeading": "Rungta sariya price per piece by size",
+      "productsHeading": "Rungta TMT bar – 8, 10, 12, 16 mm",
+      "guideHeading": "Rungta price per piece vs per kg",
+      "guide": [
+        "Rungta sariya is priced per piece (one bar). To compare with a per-kg rate, divide the piece rate by the bar's weight. A standard 12 m bar weighs about 4.7 kg (8 mm), 7.4 kg (10 mm), 10.7 kg (12 mm) and 19 kg (16 mm). Confirm the bar length with us before you compare.",
+        "Use the bar sizes your engineer's drawing specifies. Thumb rule for a house: about 3.3 kg of steel per sq ft of built-up area (3.0–3.5 kg range) — roughly 3,300 kg for 1,000 sq ft."
+      ],
+      "priceFaq": {
+        "question": "What is the Rungta sariya price in Ranchi today?",
+        "answer": "On Chardeevari today's Rungta TMT price per piece is: {{list}}. Rates last revised {{date}}."
+      },
+      "faqs": [
+        {
+          "question": "What is the Rungta sariya price per kg?",
+          "answer": "We sell Rungta sariya per piece. Divide the piece rate by the bar weight: a 12 m bar weighs about 4.7 kg (8 mm), 7.4 kg (10 mm), 10.7 kg (12 mm) or 19 kg (16 mm)."
+        },
+        {
+          "question": "Which Rungta sizes can I buy?",
+          "answer": "8 mm, 10 mm, 12 mm and 16 mm Rungta TMT bars. Pick the size on the product page, or send the size and quantity on WhatsApp."
+        },
+        {
+          "question": "Do you stock other TMT brands?",
+          "answer": "Yes, Kamdhenu TMT in the same sizes. Both rates are on our sariya rate page."
+        }
+      ]
+    },
+    "duraguard": {
+      "h1": "Duraguard Cement Price in Ranchi Today",
+      "linkLabel": "Duraguard cement price",
+      "guideLink": "Guide: how much cement a 1,000 sq ft house needs →",
+      "intro": [
+        "Today's Nuvoco Duraguard cement price in Ranchi, per 50 kg bag, straight from our live catalogue. Genuine bags delivered from a partner store near your site."
+      ],
+      "rateHeading": "Duraguard cement rate per bag today",
+      "productsHeading": "Nuvoco Duraguard cement",
+      "guideHeading": "Buying Duraguard cement",
+      "guide": [
+        "Duraguard is a Nuvoco cement used for foundations and general structural work. Check the grade and the BIS mark printed on the bag.",
+        "Thumb rule: a house needs about 0.4–0.45 bags of cement per sq ft of built-up area — roughly 400–450 bags for a 1,000 sq ft single floor."
+      ],
+      "priceFaq": {
+        "question": "What is the Duraguard cement price in Ranchi today?",
+        "answer": "On Chardeevari Duraguard cement costs {{list}} today. Rates last revised {{date}}."
+      },
+      "faqs": [
+        {
+          "question": "Who makes Duraguard cement?",
+          "answer": "Nuvoco Vistas (the brand earlier sold by Lafarge in India), which also makes Concreto. We stock both."
+        },
+        {
+          "question": "Can I order Duraguard cement in bulk?",
+          "answer": "Yes. Use the \"Bulk?\" option on the product or send your quantity on WhatsApp (+91 92415 14013) and we will confirm the rate and delivery time."
+        }
+      ]
+    },
+    "dalmia": {
+      "h1": "Dalmia Cement Price in Ranchi Today – PPC, DSP, Weather365",
+      "linkLabel": "Dalmia cement price",
+      "guideLink": "Guide: how much cement a 1,000 sq ft house needs →",
+      "intro": [
+        "Today's Dalmia cement price in Ranchi for Dalmia PPC, Dalmia DSP and Dalmia Weather365, per 50 kg bag, straight from our live catalogue."
+      ],
+      "rateHeading": "Dalmia cement rate per bag today",
+      "productsHeading": "Dalmia cement – PPC, DSP, Weather365",
+      "guideHeading": "Which Dalmia cement to buy",
+      "guide": [
+        "Dalmia PPC is for general construction, plaster and brickwork. Dalmia DSP is a premium cement for roof slabs, columns, beams and foundations. Dalmia Weather365 is a water-repellent cement for roofs, columns and exposed walls in the monsoon.",
+        "Thumb rule: a house needs about 0.4–0.45 bags of cement per sq ft of built-up area — roughly 400–450 bags for a 1,000 sq ft single floor."
+      ],
+      "priceFaq": {
+        "question": "What is the Dalmia cement price in Ranchi today?",
+        "answer": "On Chardeevari Dalmia cement costs {{range}} per bag today: {{list}}. Rates last revised {{date}}."
+      },
+      "faqs": [
+        {
+          "question": "What is the difference between Dalmia DSP and Weather365?",
+          "answer": "DSP is a premium cement for slabs, columns, beams and foundations. Weather365 is water-repellent, made for roofs and walls exposed to rain."
+        },
+        {
+          "question": "Can I order Dalmia cement in bulk?",
+          "answer": "Yes. Use the \"Bulk?\" option on any product or send your quantity on WhatsApp (+91 92415 14013) and we will confirm the rate and delivery time."
         }
       ]
     }

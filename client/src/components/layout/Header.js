@@ -304,9 +304,10 @@ const Header = ({ navigation, user, isAuthenticated, cartCount }) => {
             {/* Cart - Hidden on mobile */}
             <Link
               to="/cart"
+              aria-label={cartCount > 0 ? `${t('nav.cart')} (${cartCount})` : t('nav.cart')}
               className="hidden md:flex relative p-2 text-gray-700 hover:text-primary-600 transition-colors duration-200"
             >
-              <ShoppingCartIcon className="h-6 w-6" />
+              <ShoppingCartIcon className="h-6 w-6" aria-hidden="true" />
               {cartCount > 0 && (
                 <span className="absolute -top-1 -right-1 bg-primary-600 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center">
                   {cartCount > 99 ? '99+' : cartCount}

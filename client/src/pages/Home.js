@@ -20,7 +20,7 @@ import { useBulkWhatsApp } from '../hooks/useBulkWhatsApp';
 import { AreaRequestButton } from '../components/AreaRequestModal';
 import PlayStoreBadge from '../components/PlayStoreBadge';
 import { useTranslation } from 'react-i18next';
-import { landingForCategory } from './landing/landingConfig';
+import { landingForCategory, LANDING_CONFIGS, BRAND_CONFIGS } from './landing/landingConfig';
 
 const Home = () => {
   const { t } = useTranslation('home');
@@ -116,9 +116,9 @@ const Home = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <SEO
-        title="Building Material Ranchi – 60 Min Delivery, COD | Chardeevari"
+        title="Building Material Shop Ranchi – 60 Min Delivery"
         description="Order cement, sariya, balu, eent and gitti in Ranchi at today's rate. About 60-min delivery in Kadru, Harmu, Ashok Nagar, Doranda. Cash on delivery."
-        keywords="building material Ranchi, cement rate Ranchi, sariya rate Ranchi, balu rate Ranchi, gitti rate Ranchi, building material Kadru, building material Harmu, building material Doranda, building material Ashok Nagar"
+        keywords="building material shop Ranchi, building material Ranchi, construction material supplier Ranchi, building material Kadru, building material Harmu, building material Doranda, building material Ashok Nagar"
       />
       {/* Hero Banner */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6">
@@ -544,6 +544,36 @@ const Home = () => {
           </div>
         )}
       </div>
+
+      {/* Crawlable links to every rate and brand page (keyword anchor text), so the
+          rate pages, not the homepage, rank for "cement rate in Ranchi" etc. */}
+      <nav aria-labelledby="home-rate-links" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
+        <h2 id="home-rate-links" className="text-lg font-extrabold text-ink-700 tracking-tight">{t('rateLinks.title')}</h2>
+        <ul className="mt-3 flex flex-wrap gap-2.5">
+          <li>
+            <Link to="/aaj-ka-rate" className="inline-block px-4 py-2.5 rounded-full text-sm font-bold border border-brand-500/40 bg-white text-brand-600 hover:bg-gray-50">
+              {tl('related.aajKaRate')}
+            </Link>
+          </li>
+          {Object.values(LANDING_CONFIGS).map((c) => (
+            <li key={c.key}>
+              <Link to={`/${c.slug}`} className="inline-block px-4 py-2.5 rounded-full text-sm font-bold border border-[#E7E9ED] bg-white text-gray-600 hover:bg-gray-50 hover:text-ink-700">
+                {tl(`pages.${c.key}.linkLabel`)}
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <h3 className="mt-5 text-base font-extrabold text-ink-700 tracking-tight">{t('rateLinks.brandsTitle')}</h3>
+        <ul className="mt-3 flex flex-wrap gap-2.5">
+          {Object.values(BRAND_CONFIGS).map((c) => (
+            <li key={c.key}>
+              <Link to={`/${c.slug}`} className="inline-block px-4 py-2.5 rounded-full text-sm font-bold border border-[#E7E9ED] bg-white text-gray-600 hover:bg-gray-50 hover:text-ink-700">
+                {tl(`pages.${c.key}.linkLabel`)}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
 
       {/* Address Selection Modal */}
       {showAddressModal && (

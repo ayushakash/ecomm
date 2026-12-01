@@ -12,20 +12,31 @@ import {
   rateRows, isRateable, lastRevised, formatRateDate, priceRange, rateList, rowPrice, cheapestRow, groupByCategory, CATEGORY_ORDER,
 } from '../../utils/rates';
 import { toSchemaProduct } from '../../utils/productSchema';
-import { LANDING_CONFIGS } from './landingConfig';
+import { whatsappLink } from '../../config/contact';
+import { LANDING_CONFIGS, BRAND_CONFIGS, brandsOf } from './landingConfig';
 
-// Other landing pages to cross-link from each page (internal linking signal).
-const ALL_LINKS = Object.values(LANDING_CONFIGS).map((c) => ({ key: c.key, to: `/${c.slug}` }));
+// Other landing + brand pages to cross-link from each page (internal linking signal).
+const ALL_LINKS = [...Object.values(LANDING_CONFIGS), ...Object.values(BRAND_CONFIGS)].map((c) => ({
+  key: c.key,
+  to: `/${c.slug}`,
+}));
 
 const MaterialLanding = ({ config }) => {
   const { t, i18n } = useTranslation('landing');
   const { t: tr } = useTranslation('rates');
-  const { key, slug, category, breadcrumb, seoTitle, seoDescription, keywords, guideSlug } = config;
+  const { t: tc } = useTranslation('common');
+  const {
+    key, slug, category, brand, parent, breadcrumb, seoTitle, seoDescription, keywords, guideSlug, priceRows,
+  } = config;
   const page = (k, opts) => t(`pages.${key}.${k}`, opts);
   const intro = page('intro', { returnObjects: true });
   const guide = page('guide', { returnObjects: true });
+  const parentConfig = parent ? LANDING_CONFIGS[parent] : null;
+  const brandPages = brandsOf(key);
 
-  const { products, isLoading, isError } = useRateProducts(category);
+  const { products: categoryProducts, isLoading, isError } = useRateProducts(category);
+  // Brand pages quote only that brand's products (matched on the product name).
+  const products = brand ? categoryProducts.filter((p) => brand.test(p.name || '')) : categoryProducts;
   const allRows = rateRows(products);
   const rows = category ? allRows : groupByCategory(allRows).flatMap((g) => g.rows);
   const revised = lastRevised(products);
@@ -57,9 +68,15 @@ const MaterialLanding = ({ config }) => {
   ].filter((f) => f && f.question);
 
   // Meta stays English (prerendered for crawlers); the live lowest rate is added once loaded.
-  const cheapest = cheapestRow(rows);
-  const description = seoDescription(cheapest ? rowPrice(cheapest) : undefined);
+  const metaRows = priceRows ? priceRows(rows) : rows;
+  const cheapest = cheapestRow(metaRows);
+  const description = seoDescription(cheapest ? rowPrice(cheapest) : undefined, metaRows);
   const relatedLinks = ALL_LINKS.filter((l) => l.to !== `/${slug}`);
+  const crumbs = [
+    { name: 'Home', path: '/' },
+    ...(parentConfig ? [{ name: parentConfig.breadcrumb, path: `/${parentConfig.slug}` }] : []),
+    { name: breadcrumb, path: `/${slug}` },
+  ];
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20 md:pb-0">
@@ -72,10 +89,7 @@ const MaterialLanding = ({ config }) => {
           itemList={products.filter(isRateable).map(toSchemaProduct).filter(Boolean)}
           faqs={faqs}
           dateModified={revised ? revised.toISOString() : null}
-          breadcrumbs={[
-            { name: 'Home', path: '/' },
-            { name: breadcrumb, path: `/${slug}` },
-          ]}
+          breadcrumbs={crumbs}
         />
       )}
 
@@ -94,6 +108,12 @@ const MaterialLanding = ({ config }) => {
               {t('hero.badge')}
             </span>
             <h1 className="mt-3 text-xl sm:text-4xl font-extrabold leading-tight tracking-tight">{page('h1')}</h1>
+            {/* Lowest live rate + revision date in plain text (prerendered, so crawlers read it). */}
+            {category && cheapest && date && (
+              <p className="mt-2 text-sm sm:text-base font-semibold text-[#D5DBE3]">
+                {t('hero.rateLine', { price: rowPrice(cheapest, unitLabel), date })}
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -110,6 +130,27 @@ const MaterialLanding = ({ config }) => {
           {date && <p className="mt-2 text-xs text-gray-500">{t('common.byline')}</p>}
         </div>
         <ServiceAreaNote className="mt-4" />
+        {parentConfig && (
+          <p className="mt-4">
+            <Link to={`/${parentConfig.slug}`} className="text-sm sm:text-base font-semibold text-brand-600 hover:text-brand-700">
+              {t('brand.parentLink', { label: t(`pages.${parent}.linkLabel`) })}
+            </Link>
+          </p>
+        )}
+        {brandPages.length > 0 && (
+          <nav className="mt-4" aria-label={t('brand.brandsTitle')}>
+            <h2 className="text-base font-extrabold text-ink-700 tracking-tight">{t('brand.brandsTitle')}</h2>
+            <ul className="mt-2 flex flex-wrap gap-2.5">
+              {brandPages.map((b) => (
+                <li key={b.key}>
+                  <Link to={`/${b.slug}`} className="inline-block px-4 py-2.5 rounded-full text-sm font-bold border border-brand-500/40 bg-white text-brand-600 hover:bg-gray-50 transition-colors">
+                    {t(`pages.${b.key}.linkLabel`)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
       </section>
 
       {/* Intro + links, after the rates */}
@@ -119,6 +160,14 @@ const MaterialLanding = ({ config }) => {
         ))}
         <p className="mt-3 text-sm sm:text-base text-gray-600 leading-relaxed">{t('common.deliveryIntro')}</p>
         <div className="mt-5 flex flex-wrap gap-3">
+          <a
+            href={whatsappLink(tc(`contactBar.messages.${key}`, { defaultValue: tc('contactBar.messages.generic') }))}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-sm font-bold transition-colors"
+          >
+            {tc('contactBar.whatsapp')}
+          </a>
           <Link to="/aaj-ka-rate" className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold shadow-[0_8px_18px_-8px_rgba(241,140,52,0.85)] transition-colors">
             {t('cta.aajKaRate')}
           </Link>

@@ -20,6 +20,11 @@ const STATIC_PATHS = [
   { path: '/sand-supplier-ranchi', prices: true },
   { path: '/gitti-rate-ranchi', prices: true },
   { path: '/construction-materials-ranchi', prices: true },
+  // Brand rate pages (BRAND_CONFIGS in landingConfig.js)
+  { path: '/ranchi/concreto-cement-price', prices: true },
+  { path: '/ranchi/rungta-sariya-price', prices: true },
+  { path: '/ranchi/duraguard-cement-price', prices: true },
+  { path: '/ranchi/dalmia-cement-price', prices: true },
   { path: '/calculator', lastmod: '2026-11-23' },
   { path: '/about', lastmod: '2026-11-23' },
   { path: '/contact', lastmod: '2026-11-23' },

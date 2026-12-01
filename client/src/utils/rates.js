@@ -8,12 +8,16 @@ const positive = (n) => Number(n) > 0;
 export const isRateable = (product) =>
   positive(product?.price) || (product?.variants || []).some((v) => positive(v?.price));
 
-/** Lowest positive price across product.price and variants[].price, or null when unpriced. */
+/**
+ * Lowest price the product sells at, or null when unpriced. A sized product sells
+ * only through its variants, so product.price (a stale or ex-GST base value) is
+ * ignored once any variant is priced; this keeps cards, meta and schema equal to
+ * the rate-table rows.
+ */
 export const effectivePrice = (product) => {
-  const prices = [product?.price, ...(product?.variants || []).map((v) => v?.price)]
-    .filter(positive)
-    .map(Number);
-  return prices.length ? Math.min(...prices) : null;
+  const variantPrices = (product?.variants || []).map((v) => v?.price).filter(positive).map(Number);
+  if (variantPrices.length) return Math.min(...variantPrices);
+  return positive(product?.price) ? Number(product.price) : null;
 };
 
 // "1/2 inch - Auto Load" -> { size: '1/2 inch', unit: 'auto load' }; "Tempo Load" -> { size: '', unit: 'tempo load' }
@@ -31,11 +35,10 @@ export const cheapestVariant = (product) =>
 /**
  * Unit the shown price is per. A variant labelled "... Tempo Load" is priced per
  * load, not per product.unit (e.g. River Sand stored as cubic-meter). Without a
- * selected variant, the unit follows whichever price effectivePrice() picked.
+ * selected variant, the unit follows the cheapest variant (what effectivePrice() picks).
  */
 export const priceUnit = (product, variant) => {
-  let v = variant;
-  if (!v && !positive(product?.price)) v = cheapestVariant(product);
+  const v = variant || cheapestVariant(product);
   const load = v && splitLoadLabel(v.label);
   return load ? load.unit : product?.unit || '';
 };
@@ -44,7 +47,7 @@ export const priceUnit = (product, variant) => {
 export const priceText = (product, variant) => {
   const price = positive(variant?.price) ? Number(variant.price) : effectivePrice(product);
   if (!price) return '';
-  const from = !positive(variant?.price) && !positive(product?.price) && (product?.variants || []).filter((v) => positive(v?.price)).length > 1;
+  const from = !positive(variant?.price) && (product?.variants || []).filter((v) => positive(v?.price)).length > 1;
   const unit = priceUnit(product, positive(variant?.price) ? variant : undefined);
   return `${formatINR(price)}${from ? '+' : ''}${unit ? `/${unit}` : ''}`;
 };

@@ -60,6 +60,10 @@
     "all": "All Products",
     "aajKaRate": "Aaj ka rate"
   },
+  "rateLinks": {
+    "title": "Today's building material rates in Ranchi",
+    "brandsTitle": "Rates by brand"
+  },
   "results": {
     "allMaterials": "Building Materials in Ranchi – Today's Rates",
     "products": "Products",

@@ -54,7 +54,7 @@ const BUSINESS_NODE = {
   name: BUSINESS_NAME,
   alternateName: BUSINESS_ALT_NAMES,
   description:
-    'Building-materials delivery in Ranchi: cement, TMT sariya, balu (river sand), grey cement bricks and gitti (stone chips), delivered in about 60 minutes by partner stores within about 5 km of Kadru, Harmu, Ashok Nagar and Doranda. Cash on delivery.',
+    'Building-materials delivery in Ranchi: cement, TMT sariya, balu (river sand), grey fly ash (cement) bricks and gitti (stone chips), delivered in about 60 minutes by partner stores within about 5 km of Kadru, Harmu, Ashok Nagar and Doranda. Cash on delivery.',
   url: `${SITE_URL}/`,
   logo: { '@type': 'ImageObject', url: `${SITE_URL}/logo512.png`, width: 512, height: 512 },
   image: `${SITE_URL}${DEFAULT_IMAGE}`,
@@ -201,8 +201,8 @@ const productNode = (product, url) => {
 
 const SEO = ({
   title = 'Construction Materials in Ranchi - Cement, Sariya, Balu, Bricks, Gitti',
-  description = 'Cement, TMT sariya, balu, grey cement bricks and gitti delivered in about 60 minutes near Kadru, Harmu, Ashok Nagar and Doranda, Ranchi. Cash on delivery.',
-  keywords = 'cement price in Ranchi, cement dealer Ranchi, TMT sariya rate Ranchi, balu price Ranchi, cement bricks Ranchi, gitti rate Ranchi, building materials Kadru, building materials Harmu, building materials Doranda, building materials Ashok Nagar',
+  description = 'Cement, TMT sariya, balu, grey fly ash (cement) bricks and gitti delivered in about 60 minutes near Kadru, Harmu, Ashok Nagar and Doranda, Ranchi. Cash on delivery.',
+  keywords = 'cement price in Ranchi, cement dealer Ranchi, TMT sariya rate Ranchi, balu price Ranchi, fly ash bricks Ranchi, cement bricks Ranchi, gitti rate Ranchi, building materials Kadru, building materials Harmu, building materials Doranda, building materials Ashok Nagar',
   image = DEFAULT_IMAGE,
   // Canonical: always SITE_URL + path. Never window.location.href — it bakes the
   // react-snap prerender origin (localhost:45678) into static HTML and lets

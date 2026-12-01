@@ -32,8 +32,21 @@ const SITE_URL = (process.env.REACT_APP_SITE_URL || 'https://chardeevari.in').re
 const API_ORIGIN = (process.env.PRERENDER_API_ORIGIN || SITE_URL).replace(/\/$/, '');
 const BUILD_DIR = path.resolve(__dirname, '..', pkg.reactSnap.source || 'build');
 const PORT = pkg.reactSnap.port || 45678;
-// Landing pages whose raw HTML must show real prices.
-const PRICE_PAGES = ['/cement-price-ranchi', '/tmt-steel-price-ranchi'];
+// Landing and brand pages whose raw HTML must show real prices
+// (keep in sync with LANDING_CONFIGS / BRAND_CONFIGS in src/pages/landing/landingConfig.js).
+const PRICE_PAGES = [
+  '/aaj-ka-rate',
+  '/cement-price-ranchi',
+  '/tmt-steel-price-ranchi',
+  '/sand-supplier-ranchi',
+  '/bricks-supplier-ranchi',
+  '/gitti-rate-ranchi',
+  '/construction-materials-ranchi',
+  '/ranchi/concreto-cement-price',
+  '/ranchi/rungta-sariya-price',
+  '/ranchi/duraguard-cement-price',
+  '/ranchi/dalmia-cement-price',
+];
 const NOT_FOUND_ROUTE = '/404.html';
 
 const fail = (msg) => {
