@@ -36,6 +36,7 @@ const Home = () => {
   const [priceRange, setPriceRange] = useState({ min: '', max: '' });
   const [showPriceFilter, setShowPriceFilter] = useState(false);
   const [showAddressModal, setShowAddressModal] = useState(false);
+  const [page, setPage] = useState(1);
   const categoryScrollRef = useRef(null);
 
   // Debounce search query
@@ -57,6 +58,11 @@ const Home = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showPriceFilter]);
 
+  // Any filter change starts the list again from page 1.
+  useEffect(() => {
+    setPage(1);
+  }, [selectedCategory, sortBy, debouncedSearchQuery, priceRange, merchantIds, cityMerchantIds]);
+
   // Determine which merchant IDs to use for filtering
   const activeMerchantIds = merchantIds.length > 0
     ? merchantIds        // Logged-in user with address: address-based merchants
@@ -66,14 +72,15 @@ const Home = () => {
 
   // Fetch all products - with location filtering for logged-in users or city filtering for guests
   const { data: productsData, isLoading: productsLoading } = useQuery({
-    queryKey: ['products', selectedCategory, sortBy, debouncedSearchQuery, priceRange, merchantIds, cityMerchantIds],
+    queryKey: ['products', selectedCategory, sortBy, debouncedSearchQuery, priceRange, merchantIds, cityMerchantIds, page],
     queryFn: () => productAPI.getProducts({
       category: selectedCategory !== 'all' ? selectedCategory : undefined,
       search: debouncedSearchQuery || undefined,
       sortBy: sortBy,
       minPrice: priceRange.min || undefined,
       maxPrice: priceRange.max || undefined,
-      merchantIds: activeMerchantIds
+      merchantIds: activeMerchantIds,
+      page,
     }),
     enabled: true, // Always fetch; activeMerchantIds handles filtering
     staleTime: 5 * 60 * 1000,
@@ -531,6 +538,12 @@ const Home = () => {
               {[...Array(productsData.totalPages)].map((_, index) => (
                 <button
                   key={index}
+                  type="button"
+                  onClick={() => {
+                    setPage(index + 1);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  aria-current={index + 1 === (productsData.currentPage || 1) ? 'page' : undefined}
                   className={`px-3 sm:px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                     index + 1 === (productsData.currentPage || 1)
                       ? 'bg-primary-600 text-white'
