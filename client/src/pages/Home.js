@@ -36,7 +36,6 @@ const Home = () => {
   const [priceRange, setPriceRange] = useState({ min: '', max: '' });
   const [showPriceFilter, setShowPriceFilter] = useState(false);
   const [showAddressModal, setShowAddressModal] = useState(false);
-  const [page, setPage] = useState(1);
   const categoryScrollRef = useRef(null);
 
   // Debounce search query
@@ -57,12 +56,6 @@ const Home = () => {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showPriceFilter]);
-
-  // Any filter change starts the list again from page 1.
-  useEffect(() => {
-    setPage(1);
-  }, [selectedCategory, sortBy, debouncedSearchQuery, priceRange, merchantIds, cityMerchantIds]);
-
   // Determine which merchant IDs to use for filtering
   const activeMerchantIds = merchantIds.length > 0
     ? merchantIds        // Logged-in user with address: address-based merchants
@@ -72,7 +65,7 @@ const Home = () => {
 
   // Fetch all products - with location filtering for logged-in users or city filtering for guests
   const { data: productsData, isLoading: productsLoading } = useQuery({
-    queryKey: ['products', selectedCategory, sortBy, debouncedSearchQuery, priceRange, merchantIds, cityMerchantIds, page],
+    queryKey: ['products', selectedCategory, sortBy, debouncedSearchQuery, priceRange, merchantIds, cityMerchantIds],
     queryFn: () => productAPI.getProducts({
       category: selectedCategory !== 'all' ? selectedCategory : undefined,
       search: debouncedSearchQuery || undefined,
@@ -80,7 +73,8 @@ const Home = () => {
       minPrice: priceRange.min || undefined,
       maxPrice: priceRange.max || undefined,
       merchantIds: activeMerchantIds,
-      page,
+      // The catalogue is small: show every product on one page instead of paginating.
+      limit: 100,
     }),
     enabled: true, // Always fetch; activeMerchantIds handles filtering
     staleTime: 5 * 60 * 1000,
@@ -528,32 +522,6 @@ const Home = () => {
                 priority={index === 0}
               />
             ))}
-          </div>
-        )}
-
-        {/* Pagination */}
-        {productsData?.totalPages > 1 && (
-          <div className="flex justify-center mt-12">
-            <div className="flex items-center space-x-2">
-              {[...Array(productsData.totalPages)].map((_, index) => (
-                <button
-                  key={index}
-                  type="button"
-                  onClick={() => {
-                    setPage(index + 1);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  aria-current={index + 1 === (productsData.currentPage || 1) ? 'page' : undefined}
-                  className={`px-3 sm:px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    index + 1 === (productsData.currentPage || 1)
-                      ? 'bg-primary-600 text-white'
-                      : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'
-                  }`}
-                >
-                  {index + 1}
-                </button>
-              ))}
-            </div>
           </div>
         )}
       </div>

@@ -214,6 +214,7 @@ const ProductList = () => {
       minPrice: priceRange.min,
       maxPrice: priceRange.max,
       merchantIds: effectiveMerchantIds.length > 0 ? effectiveMerchantIds : undefined,
+      limit: 100,
     }),
     enabled: effectiveMerchantIds.length > 0,
   });
