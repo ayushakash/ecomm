@@ -67,7 +67,7 @@ export const blogPosts = [
           ['2000 sq ft (≈ 900 bags)', '900 × today\'s per-bag rate'],
         ],
       },
-      { type: 'p', text: '*Buying in bulk for a full house? Send your quantity on WhatsApp and ask for the bulk rate before ordering.' },
+      { type: 'p', text: '*Buying in bulk for a full house? Bulk rates are shown on each product — add the full quantity and the lower per-bag rate applies automatically.' },
 
       { type: 'cta', text: 'Want the exact cement, steel, sand and brick quantities and cost for YOUR plot size? Use our free calculator — just enter your area.', label: 'Calculate My Materials', href: '/calculator' },
 

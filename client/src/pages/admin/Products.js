@@ -8,6 +8,21 @@ import ExcelImportExport from "../../components/products/ExcelImportExport";
 import axios from "axios";
 import { compressToWebP } from "../../utils/imageUtils";
 
+// Bulk tiers → clean, numeric, sorted list for the API; returns { error } when a row is invalid
+const normalizeBulkTiers = (rows = []) => {
+  const tiers = [];
+  for (const row of rows) {
+    if (String(row.minQty ?? '') === '' && String(row.discountPerUnit ?? '') === '') continue; // blank row
+    const minQty = Number(row.minQty);
+    const discountPerUnit = Number(row.discountPerUnit);
+    if (!Number.isInteger(minQty) || minQty < 2) return { error: 'Bulk price: min qty must be a whole number of at least 2' };
+    if (row.discountPerUnit === '' || !Number.isFinite(discountPerUnit) || discountPerUnit < 0) return { error: 'Bulk price: ₹ off per unit must be 0 or more' };
+    if (tiers.some(t => t.minQty === minQty)) return { error: `Bulk price: min qty ${minQty} is used twice` };
+    tiers.push({ minQty, discountPerUnit });
+  }
+  return { tiers: tiers.sort((a, b) => a.minQty - b.minQty) };
+};
+
 const Products = () => {
   const queryClient = useQueryClient();
 
@@ -43,6 +58,7 @@ const Products = () => {
     gstRate: 18,
     gstType: "exclusive",
     bulkMinQty: 10,
+    bulkTiers: [], // [{minQty, discountPerUnit}]
     variants: [], // [{label, price, stock}]
   });
   const [newCategory, setNewCategory] = useState("");
@@ -77,6 +93,8 @@ const Products = () => {
         enabled: true,
         gstRate: 18,
         gstType: "exclusive",
+        bulkMinQty: 10,
+        bulkTiers: [],
         variants: [],
       });
       setSelectedFiles([]);
@@ -184,6 +202,9 @@ const Products = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    const { tiers: bulkTiers, error: tierError } = normalizeBulkTiers(formData.bulkTiers);
+    if (tierError) return toast.error(tierError);
+
     let imageUrls = formData.images || [];
 
     // Upload new images if selected
@@ -198,6 +219,7 @@ const Products = () => {
 
     const productData = {
       ...formData,
+      bulkTiers,
       images: imageUrls
     };
 
@@ -221,6 +243,9 @@ const Products = () => {
   const handleEditSubmit = async (e) => {
     e.preventDefault();
 
+    const { tiers: bulkTiers, error: tierError } = normalizeBulkTiers(formData.bulkTiers);
+    if (tierError) return toast.error(tierError);
+
     let imageUrls = formData.images || [];
 
     // Upload new images if selected
@@ -237,6 +262,7 @@ const Products = () => {
     updateProductMutation.mutate({
       id: editModal.product._id,
       ...formData,
+      bulkTiers,
       images: imageUrls
     });
 
@@ -259,6 +285,7 @@ const Products = () => {
       gstRate: product.gstRate || 18,
       gstType: product.gstType || "exclusive",
       bulkMinQty: product.bulkMinQty ?? 10,
+      bulkTiers: (product.bulkTiers || []).map(({ minQty, discountPerUnit }) => ({ minQty, discountPerUnit })),
       variants: product.variants || [],
     });
     setSelectedFiles([]);
@@ -397,6 +424,7 @@ const Products = () => {
       gstRate: 18,
       gstType: "exclusive",
       bulkMinQty: 10,
+      bulkTiers: [],
       variants: [],
     });
     setSelectedFiles([]);
@@ -825,6 +853,89 @@ const ProductModal = ({ formData, setFormData, categories, onSubmit, onClose, on
               className="mt-1 block w-full border border-gray-300 rounded-md p-2"
             />
           </div>
+        </div>
+        {/* ── Bulk Price Tiers ── */}
+        <div className="border border-gray-200 rounded-lg p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <label className="block text-sm font-semibold text-gray-800">Bulk Price (auto-applied)</label>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Flat ₹ off every unit once the cart quantity reaches the min qty. Highest matching tier wins; applies to every size.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setFormData((f) => ({ ...f, bulkTiers: [...(f.bulkTiers || []), { minQty: '', discountPerUnit: '' }] }))
+              }
+              className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700"
+            >
+              + Add Tier
+            </button>
+          </div>
+
+          {(formData.bulkTiers || []).length === 0 ? (
+            <p className="text-xs text-gray-400 italic text-center py-2">No bulk tiers — same price for any quantity.</p>
+          ) : (
+            <div className="space-y-2">
+              <div className="grid grid-cols-12 gap-2 text-xs font-medium text-gray-500 px-1">
+                <span className="col-span-3">Min qty</span>
+                <span className="col-span-3">₹ off / unit</span>
+                <span className="col-span-5">Customer price</span>
+                <span className="col-span-1"></span>
+              </div>
+              {formData.bulkTiers.map((tier, idx) => {
+                const updateTier = (patch) =>
+                  setFormData((f) => ({
+                    ...f,
+                    bulkTiers: f.bulkTiers.map((t, i) => (i === idx ? { ...t, ...patch } : t)),
+                  }));
+                const off = Number(tier.discountPerUnit) || 0;
+                const unitLabel = formData.unit ? `/${formData.unit}` : '';
+                const bulkPrice = (p) => `₹${Math.max(0, Math.round(((Number(p) || 0) - off) * 100) / 100)}${unitLabel}`;
+                const preview = tier.minQty === ''
+                  ? '—'
+                  : `${tier.minQty}+ → ` + (formData.variants.length > 0
+                    ? formData.variants.map((v) => `${v.label || '?'} ${bulkPrice(v.price)}`).join(' · ')
+                    : bulkPrice(formData.price));
+                return (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="e.g. 50"
+                      value={tier.minQty === '' ? '' : String(tier.minQty)}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9]/g, '');
+                        updateTier({ minQty: raw === '' ? '' : parseInt(raw, 10) });
+                      }}
+                      className="col-span-3 border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="e.g. 10"
+                      value={tier.discountPerUnit === '' ? '' : String(tier.discountPerUnit)}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9.]/g, '');
+                        updateTier({ discountPerUnit: raw });
+                      }}
+                      className="col-span-3 border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    />
+                    <span className="col-span-5 text-xs text-gray-700 truncate" title={preview}>{preview}</span>
+                    <button
+                      type="button"
+                      onClick={() => setFormData((f) => ({ ...f, bulkTiers: f.bulkTiers.filter((_, i) => i !== idx) }))}
+                      className="col-span-1 flex items-center justify-center text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg p-1.5 transition-colors"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+              <p className="text-xs text-gray-400">Preview uses the price entered above; the ₹ off comes off the price customers see (incl. city price).</p>
+            </div>
+          )}
         </div>
         {/* ── Variants Section ── */}
         <div className="border border-gray-200 rounded-lg p-4">

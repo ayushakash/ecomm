@@ -103,6 +103,18 @@
     "allProducts": "Products",
     "moreLinks": "More on {{category}}",
     "qty": "Qty",
+    "quickAdd": "Quick add",
+    "typeHint": "Tap the number to type quantity",
+    "lineTotal": "Total for {{qty}} {{unit}}",
+    "youSave": "You save {{amount}}",
+    "bulk": {
+      "heading": "Bulk rate — buy more, pay less",
+      "row": "{{qty}}+ {{unit}}",
+      "price": "{{price}}/{{unit}}",
+      "off": "₹{{off}} off",
+      "applied": "Applied",
+      "next": "Add {{count}} more to get {{price}}/{{unit}}"
+    },
     "addMore": "Add More",
     "addToCart": "Add to Cart",
     "buyNow": "Buy Now",

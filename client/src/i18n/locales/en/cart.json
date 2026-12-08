@@ -10,7 +10,11 @@
     "itemCount_other": "{{count}} items"
   },
   "item": {
-    "remove": "Remove item"
+    "remove": "Remove item",
+    "quantity": "Quantity — tap to type",
+    "typeHint": "Tap number to type",
+    "bulkApplied": "Bulk rate {{qty}}+ · ₹{{off}} off/{{unit}}",
+    "nextTier": "Add {{count}} more to get {{price}}/{{unit}}"
   },
   "continueShopping": "Continue Shopping",
   "summary": {
@@ -39,7 +43,6 @@
     "proceedToCheckout": "Proceed to Checkout",
     "whatsappOrder": "Order on WhatsApp — No Login Needed",
     "callToOrder": "Call to Order",
-    "callToOrderBulk": "Call to Order — Best Rate for Bulk",
     "clearCart": "Clear Cart"
   }
 }

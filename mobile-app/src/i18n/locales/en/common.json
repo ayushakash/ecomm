@@ -102,12 +102,28 @@
     "sizes_other": "{{count}} sizes available",
     "perUnit": "Per {{unit}}",
     "from": "From",
-    "bulk": "Bulk? {{qty}}+ {{unit}}"
+    "bulkRate": "Bulk rate · {{qty}}+ ₹{{off}} off",
+    "bulkRibbon": "Bulk rate ↓ ₹{{off}}",
+    "tierOff": "₹{{amount}} off/{{unit}}",
+    "buyMorePayLess": "Buy more, pay less",
+    "tierApplied": "✓ Bulk rate applied: ",
+    "saving": "₹{{amount}} saved",
+    "moreFor": "{{qty}} more → ₹{{price}}/{{unit}}",
+    "addQty": "Add {{qty}}",
+    "units": {
+      "bag": "bag",
+      "piece": "piece",
+      "ton": "ton",
+      "kg": "kg",
+      "cubic-meter": "cubic meter",
+      "sq-ft": "sq ft"
+    }
   },
   "quantity": {
     "label": "Quantity",
     "decrease": "Decrease quantity",
-    "increase": "Increase quantity"
+    "increase": "Increase quantity",
+    "typeHint": "Tap to type quantity"
   },
   "search": {
     "searchFor": "Search for ",

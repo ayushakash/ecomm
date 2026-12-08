@@ -20,6 +20,8 @@ export interface QuantityStepperProps {
   editable?: boolean;
   /** 'filled' = amber CTA look (cards), 'outline' = neutral (cart rows). */
   tone?: 'filled' | 'outline';
+  /** Draw the middle number as a bordered input box so it reads as typeable (cart rows, elderly users). */
+  boxed?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -31,10 +33,12 @@ export function QuantityStepper({
   size = 'md',
   editable = true,
   tone = 'filled',
+  boxed = false,
   style,
 }: QuantityStepperProps) {
   const { t } = useTranslation('common');
   const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
   useEffect(() => setDraft(String(value)), [value]);
 
   const height = size === 'sm' ? 34 : 42;
@@ -81,6 +85,8 @@ export function QuantityStepper({
         value={draft}
         onChangeText={(text) => setDraft(text.replace(/[^0-9]/g, ''))}
         onEndEditing={commit}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onSubmitEditing={commit}
         editable={editable}
         keyboardType="number-pad"
@@ -88,7 +94,12 @@ export function QuantityStepper({
         selectTextOnFocus
         maxLength={5}
         accessibilityLabel={t('quantity.label')}
-        style={[styles.input, { color: fg, fontSize: size === 'sm' ? 14 : 16 }]}
+        accessibilityHint={editable ? t('quantity.typeHint') : undefined}
+        style={[
+          styles.input,
+          { color: fg, fontSize: size === 'sm' ? 14 : 16 },
+          boxed && editable && [styles.boxed, { color: colors.text }, focused && styles.boxedFocused],
+        ]}
       />
       <Pressable
         accessibilityLabel={t('quantity.increase')}
@@ -110,4 +121,13 @@ const styles = StyleSheet.create({
   btn: { height: '100%', alignItems: 'center', justifyContent: 'center' },
   input: { flex: 1, minWidth: 24, textAlign: 'center', fontFamily: fonts.extrabold, paddingVertical: 0 },
   disabled: { opacity: 0.35 },
+  boxed: {
+    alignSelf: 'stretch',
+    marginVertical: 4,
+    borderRadius: radii.xs + 2,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+  },
+  boxedFocused: { borderColor: colors.secondary, borderWidth: 2 },
 });

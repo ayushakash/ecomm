@@ -32,13 +32,14 @@
   },
   "whatsappOrder": "WhatsApp पर ऑर्डर करें — लॉग इन की ज़रूरत नहीं",
   "callToOrder": "कॉल करके ऑर्डर करें",
-  "callToOrderBulk": "कॉल करके ऑर्डर करें — थोक में सबसे अच्छा रेट",
   "toPay": "देना है",
   "subtotal": "सब-टोटल",
   "lineItem": {
     "remove": "हटाएं",
     "openA11y": "{{name}} खोलें",
-    "removeA11y": "{{name}} हटाएं"
+    "removeA11y": "{{name}} हटाएं",
+    "bulkApplied": "थोक रेट · {{off}}/{{unit}} कम",
+    "nudge": "{{count}} और जोड़ें, {{price}}/{{unit}} पाएं"
   },
   "bill": {
     "freeDeliveryUnlocked": "वाह! इस ऑर्डर पर डिलीवरी फ्री है",

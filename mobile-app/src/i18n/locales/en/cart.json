@@ -32,13 +32,14 @@
   },
   "whatsappOrder": "Order on WhatsApp — no login needed",
   "callToOrder": "Call to order",
-  "callToOrderBulk": "Call to order — best rate for bulk",
   "toPay": "To pay",
   "subtotal": "Subtotal",
   "lineItem": {
     "remove": "Remove",
     "openA11y": "Open {{name}}",
-    "removeA11y": "Remove {{name}}"
+    "removeA11y": "Remove {{name}}",
+    "bulkApplied": "Bulk rate · {{off}} off/{{unit}}",
+    "nudge": "Add {{count}} more to get {{price}}/{{unit}}"
   },
   "bill": {
     "freeDeliveryUnlocked": "Yay! You get free delivery on this order",

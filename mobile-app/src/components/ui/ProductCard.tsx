@@ -3,10 +3,10 @@ import React, { memo } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useCart } from '../../contexts/CartContext';
 import { useAddToCart } from '../../hooks/useAddToCart';
-import { useBulkWhatsApp } from '../../hooks/useBulkWhatsApp';
 import type { RootNavigation } from '../../navigation/types';
 import { colors, radii, shadows, spacing } from '../../theme';
 import type { Product } from '../../types/models';
+import { bestTier, bulkUnitPrice, getBulkTier, nextTier, sortedTiers } from '../../utils/bulkPricing';
 import { getDiscountPercent, getStartingPrice } from '../../utils/pricing';
 import { Badge } from './Badge';
 import { Button } from './Button';
@@ -33,8 +33,7 @@ export interface ProductCardProps {
 /**
  * Grid product tile. Port of client/src/components/products/ProductCard.js:
  * low-stock / out-of-stock states, MRP discount, "From ₹x" for variants,
- * ADD → inline stepper for simple products, "Options" for variant products,
- * bulk WhatsApp link when bulkMinQty > 0.
+ * ADD → inline stepper for simple products, "Options" for variant products.
  * `product.price` is the server display price (already GST-adjusted per platform mode) — never re-add GST.
  */
 function ProductCardBase({ product, width, onPress, priority = false, style }: ProductCardProps) {
@@ -42,7 +41,6 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
   const { getCartItem, updateQuantity } = useCart();
   const addToCart = useAddToCart();
   const { t } = useTranslation('common');
-  const { number: bulkNumber, openBulkWhatsApp } = useBulkWhatsApp();
 
   const variantCount = product.variants?.length ?? 0;
   const hasVariants = variantCount > 0;
@@ -51,6 +49,23 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
   const cartItem = hasVariants ? undefined : getCartItem(product._id);
   const price = getStartingPrice(product);
   const discount = hasVariants ? 0 : getDiscountPercent(product.price, product.mrp);
+  const tiers = sortedTiers(product.bulkTiers);
+  const hasTiers = tiers.length > 0;
+  const tier = bestTier(tiers);
+  const qty = cartItem?.quantity ?? 0;
+  const unitWord = product.unit ? t(`product.units.${product.unit}`, { defaultValue: product.unit }) : '';
+  const shownTiers = tiers.slice(-3);
+  const appliedTier = hasVariants ? null : getBulkTier(tiers, qty);
+  const upcoming = nextTier(tiers, qty);
+  const inr = (n: number) => n.toLocaleString('en-IN');
+  const setQty = (next: number) => {
+    const clamped = Math.min(Math.max(next, 0), stock);
+    if (cartItem) updateQuantity(cartItem.cartKey, clamped);
+    else if (clamped > 0) addToCart(product, clamped);
+  };
+  const onTier = (minQty: number) => (hasVariants ? open() : setQty(minQty));
+  // Compact one-line tier strip when the card is narrow (or explicitly a small rail card).
+  const compactTiers = !!width && width < 170;
   const open = () =>
     onPress ? onPress(product) : navigation.navigate('ProductDetail', { productId: product._id, product });
 
@@ -69,7 +84,16 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
           recyclingKey={product._id}
           accessibilityLabel={product.name}
         />
-        {discount > 0 && <Badge label={t('product.off', { discount })} tone="success" solid style={styles.topLeft} />}
+        {hasTiers && !!tier && (
+          <View style={[styles.ribbon, styles.topLeft]}>
+            <Text variant="micro" weight="extrabold" style={styles.ribbonText} numberOfLines={1}>
+              {t('product.bulkRibbon', { off: inr(tier.discountPerUnit) })}
+            </Text>
+          </View>
+        )}
+        {discount > 0 && (
+          <Badge label={t('product.off', { discount })} tone="success" solid style={hasTiers ? styles.topRight : styles.topLeft} />
+        )}
         {!outOfStock && stock <= 10 && (
           <Badge label={t('product.onlyLeft', { count: stock })} tone="brand" solid style={discount > 0 ? styles.bottomLeft : styles.topLeft} />
         )}
@@ -90,7 +114,7 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
           </Text>
         ) : (
           <Text variant="caption" color="textMuted" numberOfLines={1}>
-            {product.unit ? t('product.perUnit', { unit: product.unit }) : ' '}
+            {product.unit ? t('product.perUnit', { unit: hasTiers ? unitWord : product.unit }) : ' '}
           </Text>
         )}
         <PriceText
@@ -103,13 +127,48 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
           style={styles.price}
         />
 
-        {!!product.bulkMinQty && product.bulkMinQty > 0 && !!bulkNumber && (
-          <Pressable onPress={() => openBulkWhatsApp(product)} hitSlop={6} style={styles.bulk} accessibilityRole="link">
-            <Icon name="logo-whatsapp" size={13} color="whatsapp" />
-            <Text variant="micro" color="successDark" weight="bold">
-              {t('product.bulk', { qty: product.bulkMinQty, unit: product.unit ?? '' })}
+        {hasTiers && (
+          <View style={styles.tierBox}>
+            <Text variant="micro" color="successDark" weight="extrabold">
+              {t('product.buyMorePayLess')}
             </Text>
-          </Pressable>
+            {compactTiers ? (
+              <Text variant="micro" color="successDark" weight="bold" numberOfLines={2}>
+                {shownTiers
+                  .map((tr) =>
+                    hasVariants
+                      ? `${tr.minQty}+ ${t('product.tierOff', { amount: inr(tr.discountPerUnit), unit: unitWord })}`
+                      : `${tr.minQty}+ ₹${inr(Math.max(0, price - tr.discountPerUnit))}`,
+                  )
+                  .join(' · ')}
+              </Text>
+            ) : (
+              <View style={styles.tierRow}>
+                {shownTiers.map((tr) => {
+                  const active = appliedTier?.minQty === tr.minQty;
+                  return (
+                    <Pressable
+                      key={tr.minQty}
+                      onPress={() => onTier(tr.minQty)}
+                      disabled={outOfStock}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={({ pressed }) => [styles.tierCell, active && styles.tierCellActive, pressed && styles.pressed]}
+                    >
+                      <Text variant="micro" color="textMuted" weight="semibold" numberOfLines={1}>
+                        {`${tr.minQty}+ ${unitWord}`}
+                      </Text>
+                      <Text variant="caption" color="successDark" weight="extrabold" numberOfLines={1}>
+                        {hasVariants
+                          ? t('product.tierOff', { amount: inr(tr.discountPerUnit), unit: unitWord })
+                          : `₹${inr(Math.max(0, price - tr.discountPerUnit))}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </View>
         )}
 
         <View style={styles.cta}>
@@ -117,6 +176,66 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
             <Button title={t('product.outOfStock')} variant="outline" size="sm" fullWidth disabled />
           ) : hasVariants ? (
             <Button title={t('actions.options')} variant="outline" size="sm" rightIcon="chevron-forward" fullWidth onPress={open} />
+          ) : hasTiers ? (
+            <View style={styles.tierCta}>
+              {cartItem ? (
+                <View style={styles.stepperRow}>
+                  <QuantityStepper
+                    size="sm"
+                    boxed
+                    value={cartItem.quantity}
+                    max={stock}
+                    onChange={(next) => updateQuantity(cartItem.cartKey, next)}
+                    style={styles.flex}
+                  />
+                  <Icon name="pencil" size={14} color="textMuted" />
+                </View>
+              ) : (
+                <Button title={t('actions.add')} variant="secondary" size="sm" fullWidth onPress={() => addToCart(product)} />
+              )}
+              <View style={styles.chips}>
+                {[10, 25, 50].map((n) => (
+                  <Pressable
+                    key={n}
+                    onPress={() => setQty(qty + n)}
+                    disabled={qty >= stock}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('product.addQty', { qty: n })}
+                    style={({ pressed }) => [styles.chip, pressed && styles.pressed, qty >= stock && styles.disabled]}
+                  >
+                    <Text variant="caption" weight="extrabold" color="text">
+                      +{n}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              {qty > 1 && (
+                <View style={[styles.result, appliedTier && styles.resultOn]}>
+                  <Text variant="micro" color={appliedTier ? 'successDark' : 'textMuted'} weight="bold">
+                    {appliedTier ? t('product.tierApplied') : ''}₹{inr(bulkUnitPrice(price, tiers, qty))} × {qty}
+                  </Text>
+                  <Text variant="bodySm" color="text" weight="extrabold">
+                    = ₹{inr(bulkUnitPrice(price, tiers, qty) * qty)}
+                  </Text>
+                  {!!appliedTier && (
+                    <Text variant="micro" color="successDark" weight="bold">
+                      {t('product.saving', { amount: inr(appliedTier.discountPerUnit * qty) })}
+                    </Text>
+                  )}
+                  {!!upcoming && (
+                    <Pressable onPress={() => onTier(upcoming.minQty)} hitSlop={4} accessibilityRole="button">
+                      <Text variant="micro" color="secondaryDark" weight="bold">
+                        {t('product.moreFor', {
+                          qty: upcoming.minQty - qty,
+                          price: inr(Math.max(0, price - upcoming.discountPerUnit)),
+                          unit: unitWord,
+                        })}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+            </View>
           ) : cartItem ? (
             <QuantityStepper
               size="sm"
@@ -176,6 +295,61 @@ const styles = StyleSheet.create({
   body: { padding: spacing.sm + 2, gap: 2, flex: 1 },
   name: { minHeight: 36 },
   price: { marginTop: spacing.xs },
-  bulk: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: spacing.xs },
+  flexShrink: { flexShrink: 1 },
+  topRight: { position: 'absolute', top: spacing.sm, right: spacing.sm },
+  ribbon: {
+    backgroundColor: colors.success,
+    paddingHorizontal: spacing.sm - 2,
+    paddingVertical: 3,
+    borderRadius: radii.sm,
+    maxWidth: '75%',
+  },
+  ribbonText: { color: '#fff' },
+  tierBox: {
+    marginTop: spacing.xs,
+    padding: spacing.xs + 2,
+    gap: 4,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.success,
+    backgroundColor: colors.successSoft,
+  },
+  tierRow: { flexDirection: 'column', gap: 4 },
+  tierCell: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+    paddingHorizontal: spacing.xs + 2,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.success,
+    backgroundColor: colors.surface,
+  },
+  tierCellActive: { borderWidth: 2.5, borderColor: colors.successDark },
+  tierCta: { gap: spacing.xs + 2 },
+  result: {
+    gap: 1,
+    padding: spacing.xs + 2,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  resultOn: { backgroundColor: colors.successSoft, borderColor: colors.success },
+  stepperRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  chips: { flexDirection: 'row', gap: 6 },
+  chip: {
+    flex: 1,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  disabled: { opacity: 0.4 },
   cta: { marginTop: 'auto', paddingTop: spacing.sm },
 });

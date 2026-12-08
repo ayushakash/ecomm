@@ -90,6 +90,7 @@ function cleanOrderObject(order) {
         sku: item.sku, // Keep for UI display
         unitPrice: item.unitPrice,
         totalPrice: item.totalPrice,
+        bulkDiscountPerUnit: item.bulkDiscountPerUnit || 0, // ₹/unit bulk-tier discount already in unitPrice
         itemStatus: item.itemStatus, // Keep for UI status display
       };
 

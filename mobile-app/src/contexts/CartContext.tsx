@@ -9,6 +9,7 @@ import * as Crypto from 'expo-crypto';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { abandonedCartAPI, productAPI } from '../services/api';
 import type { CartItem, Product, ProductVariant } from '../types/models';
+import { lineTotal } from '../utils/bulkPricing';
 
 const CART_KEY = 'chardeevari.cart';
 const CART_CITY_KEY = 'chardeevari.cartCity';
@@ -29,7 +30,7 @@ export interface CartContextValue {
   cartCount: number;
   /** Sum of units across lines. */
   totalQuantity: number;
-  /** Σ price × qty using cart prices (pre-GST/delivery; server totals are authoritative). */
+  /** Σ bulk-adjusted unit price × qty using cart prices (pre-GST/delivery; server totals are authoritative). */
   cartTotal: number;
   addToCart(product: Product, quantity?: number, city?: string | null, variant?: ProductVariant | null): void;
   removeFromCart(cartKey: string): void;
@@ -113,10 +114,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const cartKey = buildCartKey(product._id, variant?.label);
     setCart((prev) => {
       if (prev.some((item) => item.cartKey === cartKey)) {
-        return prev.map((item) => (item.cartKey === cartKey ? { ...item, quantity: item.quantity + quantity } : item));
+        return prev.map((item) =>
+          item.cartKey === cartKey ? { ...item, quantity: item.quantity + quantity, bulkTiers: product.bulkTiers ?? [] } : item,
+        );
       }
       return [
-        ...prev,
         {
           cartKey,
           _id: product._id,
@@ -131,6 +133,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           weight: product.weight || 0,
           gstRate: product.gstRate,
           gstType: product.gstType,
+          bulkTiers: product.bulkTiers ?? [],
         },
       ];
     });
@@ -162,18 +165,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const ids = [...new Set(cart.map((item) => item._id))];
     if (ids.length === 0) return 0;
     const fresh = await Promise.all(ids.map((id) => productAPI.getProduct(id).catch(() => null)));
-    const priceByKey: Record<string, number> = {};
+    const updates: Record<string, Pick<CartItem, 'price' | 'bulkTiers'>> = {};
+    let changed = 0;
     for (const item of cart) {
       const product = fresh.find((p) => p?._id === item._id);
       if (!product) continue;
       const variant = item.variantLabel ? product.variants?.find((v) => v.label === item.variantLabel) : undefined;
       const price = variant ? variant.price : product.price;
-      if (price !== item.price) priceByKey[item.cartKey] = price;
+      const bulkTiers = product.bulkTiers ?? [];
+      const priceChanged = price !== item.price;
+      if (priceChanged || JSON.stringify(bulkTiers) !== JSON.stringify(item.bulkTiers ?? [])) {
+        updates[item.cartKey] = { price, bulkTiers };
+        if (priceChanged) changed += 1;
+      }
     }
-    const changed = Object.keys(priceByKey).length;
-    if (changed > 0) {
+    if (Object.keys(updates).length > 0) {
       setCart((prev) =>
-        prev.map((item) => (item.cartKey in priceByKey ? { ...item, price: priceByKey[item.cartKey] } : item)),
+        prev.map((item) => (item.cartKey in updates ? { ...item, ...updates[item.cartKey] } : item)),
       );
     }
     return changed;
@@ -186,7 +194,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       isHydrated,
       cartCount: cart.length,
       totalQuantity: cart.reduce((n, item) => n + item.quantity, 0),
-      cartTotal: cart.reduce((sum, item) => sum + item.price * item.quantity, 0),
+      cartTotal: cart.reduce((sum, item) => sum + lineTotal(item), 0),
       addToCart,
       removeFromCart,
       updateQuantity,

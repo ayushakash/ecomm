@@ -1,4 +1,4 @@
-import React, { useMemo, useEffect } from 'react';
+import React, { useMemo, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { TrashIcon, PlusIcon, MinusIcon, ArrowRightIcon, ShieldCheckIcon, ExclamationTriangleIcon, LockClosedIcon, InformationCircleIcon } from '@heroicons/react/24/outline';
 import { ShoppingCartIcon } from '@heroicons/react/24/solid';
@@ -11,6 +11,36 @@ import { useBulkWhatsApp } from '../../hooks/useBulkWhatsApp';
 import { useTranslation } from 'react-i18next';
 import analytics from '../../services/analytics';
 import { IMAGE_SIZES, productImageProps } from '../../utils/productImage';
+import { bulkUnitPrice, getBulkTier, lineTotal, nextTier } from '../../utils/bulkPricing';
+import { formatINR } from '../../utils/rates';
+
+/**
+ * Boxed, typeable quantity between − and +. Keeps the typed text locally so the
+ * field can be cleared while typing; commits on blur/Enter.
+ */
+const CartQtyInput = ({ quantity, onCommit, label }) => {
+  const [text, setText] = useState(null);
+  const commit = () => {
+    const n = parseInt(text, 10);
+    if (n >= 1 && n !== quantity) onCommit(n);
+    setText(null);
+  };
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      pattern="[0-9]*"
+      aria-label={label}
+      title={label}
+      value={text ?? String(quantity)}
+      onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, ''))}
+      onFocus={(e) => e.target.select()}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+      className="w-14 h-9 text-center text-base font-bold bg-white border-x-2 border-gray-300 underline decoration-dotted decoration-gray-400 underline-offset-4 cursor-text focus:outline-none focus:bg-primary-50 caret-primary-600"
+    />
+  );
+};
 
 const Cart = () => {
   const { t } = useTranslation('cart');
@@ -50,7 +80,7 @@ const Cart = () => {
     queryFn: () => settingsAPI.getPublic(),
   });
 
-  const total = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+  const total = cart.reduce((sum, item) => sum + lineTotal(item), 0);
 
   // While backend pricing loads, show subtotal only — never guess GST/delivery
   // client-side (a hardcoded fallback used to add +18% GST for guests).
@@ -113,7 +143,11 @@ const Cart = () => {
           {/* Cart Items */}
           <div className="lg:col-span-8">
             <div className="bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden">
-              {cart.map((item, index) => (
+              {cart.map((item, index) => {
+                const unitNow = bulkUnitPrice(item, item.price, item.quantity);
+                const tier = getBulkTier(item, item.quantity);
+                const upcoming = nextTier(item, item.quantity);
+                return (
                 <div key={item.cartKey} className={`p-3 sm:p-5 ${index !== cart.length - 1 ? 'border-b border-gray-100' : ''}`}>
                   <div className="flex gap-3">
                     {/* Product Image */}
@@ -136,7 +170,17 @@ const Cart = () => {
                               {item.variantLabel}
                             </span>
                           )}
-                          <p className="text-xs text-gray-500 mt-0.5">₹{item.price.toLocaleString()} / {item.unit}</p>
+                          <p className="text-xs text-gray-500 mt-0.5">
+                            {unitNow < item.price && (
+                              <span className="line-through mr-1">₹{item.price.toLocaleString()}</span>
+                            )}
+                            <span className={unitNow < item.price ? 'font-bold text-green-700' : ''}>₹{unitNow.toLocaleString()}</span> / {item.unit}
+                          </p>
+                          {tier && tier.discountPerUnit > 0 && (
+                            <span className="inline-block mt-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[11px] font-bold rounded-full">
+                              {t('item.bulkApplied', { qty: tier.minQty, off: tier.discountPerUnit.toLocaleString('en-IN'), unit: item.unit })}
+                            </span>
+                          )}
                         </div>
                         <button
                           aria-label={t('item.remove')}
@@ -149,39 +193,55 @@ const Cart = () => {
 
                       {/* Qty stepper + total */}
                       <div className="flex items-center justify-between mt-2.5">
-                        <div className="flex items-center border border-gray-300 rounded-lg overflow-hidden">
-                          <button
-                            onClick={() => updateQuantity(item.cartKey, Math.max(1, item.quantity - 1))}
-                            disabled={item.quantity <= 1}
-                            className="w-7 h-7 flex items-center justify-center hover:bg-gray-100 disabled:opacity-40 transition-colors"
-                          >
-                            <MinusIcon className="h-3 w-3" />
-                          </button>
-                          <input
-                            type="number"
-                            value={item.quantity}
-                            onChange={(e) => {
-                              const newQty = Math.max(1, parseInt(e.target.value) || 1);
-                              updateQuantity(item.cartKey, newQty);
-                            }}
-                            min="1"
-                            className="w-10 text-center text-sm font-semibold border-x border-gray-300 py-1 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                          />
-                          <button
-                            onClick={() => updateQuantity(item.cartKey, item.quantity + 1)}
-                            className="w-7 h-7 flex items-center justify-center hover:bg-gray-100 transition-colors"
-                          >
-                            <PlusIcon className="h-3 w-3" />
-                          </button>
+                        <div>
+                          <div className="flex items-center border-2 border-gray-300 rounded-lg overflow-hidden focus-within:border-primary-500">
+                            <button
+                              onClick={() => updateQuantity(item.cartKey, Math.max(1, item.quantity - 1))}
+                              disabled={item.quantity <= 1}
+                              aria-label="-1"
+                              className="w-9 h-9 flex items-center justify-center hover:bg-gray-100 disabled:opacity-40 transition-colors"
+                            >
+                              <MinusIcon className="h-4 w-4" />
+                            </button>
+                            <CartQtyInput
+                              quantity={item.quantity}
+                              label={t('item.quantity')}
+                              onCommit={(n) => updateQuantity(item.cartKey, n)}
+                            />
+                            <button
+                              onClick={() => updateQuantity(item.cartKey, item.quantity + 1)}
+                              aria-label="+1"
+                              className="w-9 h-9 flex items-center justify-center hover:bg-gray-100 transition-colors"
+                            >
+                              <PlusIcon className="h-4 w-4" />
+                            </button>
+                          </div>
+                          <p className="mt-0.5 text-[10px] text-gray-400">✎ {t('item.typeHint')}</p>
                         </div>
                         <span className="text-base font-bold text-primary-700">
-                          ₹{(item.price * item.quantity).toLocaleString()}
+                          ₹{lineTotal(item).toLocaleString()}
                         </span>
                       </div>
+
+                      {/* Nudge to the next bulk tier */}
+                      {upcoming && (!item.stock || upcoming.minQty <= item.stock) && (
+                        <button
+                          type="button"
+                          onClick={() => updateQuantity(item.cartKey, upcoming.minQty)}
+                          className="mt-2 w-full text-left text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 hover:bg-amber-100 transition-colors"
+                        >
+                          {t('item.nextTier', {
+                            count: upcoming.minQty - item.quantity,
+                            price: formatINR(Math.max(0, item.price - upcoming.discountPerUnit)),
+                            unit: item.unit
+                          })}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
 
               {/* Continue Shopping */}
               <div className="p-4 sm:p-5 border-t border-gray-100">
@@ -343,7 +403,7 @@ const Cart = () => {
                     className="w-full py-3 px-6 rounded-xl font-semibold text-center transition-colors flex items-center justify-center gap-2 border-2 border-green-600 text-green-700 hover:bg-green-50"
                   >
                     <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
-                    {finalPricing.totalAmount > 10000 ? t('actions.callToOrderBulk') : t('actions.callToOrder')}
+                    {t('actions.callToOrder')}
                   </a>
                 )}
 

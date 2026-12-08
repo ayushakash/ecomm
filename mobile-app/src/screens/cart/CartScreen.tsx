@@ -12,6 +12,7 @@ import { useAppOffer, useCartTotals, usePublicSettings } from '../../hooks/queri
 import type { MainTabScreenProps } from '../../navigation/types';
 import { colors, radii, SCREEN_PADDING, shadows, spacing } from '../../theme';
 import type { CartItem } from '../../types/models';
+import { lineTotal } from '../../utils/bulkPricing';
 import { formatPrice } from '../../utils/pricing';
 import { BillSummary } from './components/BillSummary';
 import { CartLineItem } from './components/CartLineItem';
@@ -38,7 +39,7 @@ export default function CartScreen({ navigation }: MainTabScreenProps<'CartTab'>
     }, [isAuthenticated]),
   );
 
-  const localTotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const localTotal = cart.reduce((sum, item) => sum + lineTotal(item), 0);
   // While server pricing loads, show the subtotal only — never guess GST/delivery client-side.
   const subtotal = totals?.subtotal ?? localTotal;
   const totalAmount = totals?.totalAmount ?? localTotal;
@@ -190,7 +191,7 @@ export default function CartScreen({ navigation }: MainTabScreenProps<'CartTab'>
           )}
           {!!callNumber && (
             <Button
-              title={totalAmount > 10000 ? t('callToOrderBulk') : t('callToOrder')}
+              title={t('callToOrder')}
               variant="outline"
               leftIcon="call-outline"
               fullWidth

@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { BottomSheet, Button, Text } from '../../../components/ui';
 import { colors, radii, spacing } from '../../../theme';
 import type { Address, CartItem, CartTotals } from '../../../types/models';
+import { lineUnitPrice } from '../../../utils/bulkPricing';
 
 export interface InvoicePreviewSheetProps {
   visible: boolean;
@@ -87,8 +88,9 @@ export function InvoicePreviewSheet({ visible, onClose, cart, totals, address, f
           {cart.map((item, index) => {
             const gstRate = item.gstRate || 18;
             // Price is treated as GST-inclusive (web sample invoice).
-            const basePrice = item.price / (1 + gstRate / 100);
-            const gstAmount = item.price - basePrice;
+            const unitPrice = lineUnitPrice(item);
+            const basePrice = unitPrice / (1 + gstRate / 100);
+            const gstAmount = unitPrice - basePrice;
             return (
               <View key={item.cartKey} style={[styles.item, index > 0 && styles.itemBorder]}>
                 <View style={styles.itemTop}>
@@ -96,14 +98,14 @@ export function InvoicePreviewSheet({ visible, onClose, cart, totals, address, f
                     {index + 1}. {item.name}
                     {item.variantLabel ? ` (${item.variantLabel})` : ''}
                   </Text>
-                  <Text variant="bodySm" weight="semibold">{rupees(item.price * item.quantity)}</Text>
+                  <Text variant="bodySm" weight="semibold">{rupees(unitPrice * item.quantity)}</Text>
                 </View>
                 <Text variant="micro" color="textMuted">SKU: {item.sku || t('invoice.na')} · HSN/SAC: -</Text>
                 <Text variant="caption" color="textSecondary">
                   {t('invoice.itemLine', {
                     quantity: item.quantity,
                     unit: item.unit,
-                    price: rupees(item.price),
+                    price: rupees(unitPrice),
                     base: rupees(basePrice),
                     rate: gstRate,
                     gst: rupees(gstAmount),

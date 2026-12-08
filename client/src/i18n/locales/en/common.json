@@ -80,10 +80,21 @@
     "sizesAvailable_one": "{{count}} size available",
     "sizesAvailable_other": "{{count}} sizes available",
     "deliveryNote": "~60-min delivery · Cash on delivery",
-    "bulk": "Bulk? {{qty}}+ {{unit}}",
+    "bulkRate": "Bulk rate",
+    "bulkTier": "{{qty}}+ {{unit}}: {{price}}",
     "chooseOptions": "Choose Options",
     "quantity": "Quantity",
-    "add": "ADD"
+    "add": "ADD",
+    "bulkRibbon": "Bulk rate ↓ ₹{{amount}}",
+    "tierTitle": "Buy more, pay less",
+    "tierLabel": "{{qty}}+ {{unit}}",
+    "tierOff": "{{amount}} off/{{unit}}",
+    "tierApplied": "✓ Bulk rate applied: {{price}} × {{qty}} = {{total}}",
+    "lineCalc": "{{price}} × {{qty}} = {{total}}",
+    "saving": "{{amount}} saved",
+    "nextTier": "{{count}} more → {{price}}/{{unit}}",
+    "addChip": "Add {{count}}",
+    "editQty": "Edit quantity"
   },
   "categoryCard": {
     "productCount_one": "{{count}} product",

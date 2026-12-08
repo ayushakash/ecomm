@@ -1,13 +1,12 @@
 /**
- * Bulk-order WhatsApp / call helpers. Port of client/src/hooks/useBulkWhatsApp.js
+ * Order-via-WhatsApp / call helpers. Port of client/src/hooks/useBulkWhatsApp.js
  * (pure part); the hook lives in src/hooks/useBulkWhatsApp.ts.
  */
 import { Linking } from 'react-native';
-import type { CartItem, Product } from '../types/models';
+import type { CartItem } from '../types/models';
+import { lineTotal } from './bulkPricing';
 import { toast } from './toast';
 import i18n from '../i18n';
-
-type LinkProduct = Pick<Product, 'name' | 'sku' | 'unit'>;
 
 /** wa.me needs full international digits; bare 10-digit Indian mobiles get a 91 prefix. */
 export const normalizeIndianNumber = (raw?: string | null): string => {
@@ -17,28 +16,12 @@ export const normalizeIndianNumber = (raw?: string | null): string => {
 
 const waLink = (number: string, message: string) => `https://wa.me/${number}?text=${encodeURIComponent(message)}`;
 
-export const buildBulkOrderLink = (number: string, product: LinkProduct, quantity: number): string | null =>
-  number
-    ? waLink(
-        number,
-        `Hi, I want to place a bulk order:\n\nProduct: ${product.name}${product.sku ? `\nSKU: ${product.sku}` : ''}\nQuantity needed: ${quantity} ${product.unit || 'units'}\n\nPlease share the bulk pricing.`,
-      )
-    : null;
-
-export const buildSimpleBulkLink = (number: string, product: LinkProduct): string | null =>
-  number
-    ? waLink(
-        number,
-        `Hi, I want a bulk order of ${product.name}${product.sku ? ` (SKU: ${product.sku})` : ''}.\nPlease share bulk pricing.`,
-      )
-    : null;
-
 /** Whole-cart order message (lets guests order without an account). */
 export const buildCartOrderLink = (number: string, cartItems: CartItem[], totalAmount: number): string | null => {
   if (!number || !cartItems.length) return null;
   const lines = cartItems.map(
     (i) =>
-      `• ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''} × ${i.quantity} — ₹${(i.price * i.quantity).toLocaleString('en-IN')}`,
+      `• ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''} × ${i.quantity} — ₹${lineTotal(i).toLocaleString('en-IN')}`,
   );
   return waLink(
     number,

@@ -62,6 +62,12 @@ const orderItemSchema = new mongoose.Schema({
     type: String,
     default: null
   },
+  // Flat ₹/unit bulk-tier discount already reflected in unitPrice (0 = none)
+  bulkDiscountPerUnit: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
   gstRate: {
     type: Number,
     default: 0

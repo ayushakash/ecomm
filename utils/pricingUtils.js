@@ -470,6 +470,26 @@ class PricingCalculator {
 }
 
 /**
+ * Resolve the bulk tier for a cart line and apply its flat ₹/unit discount.
+ * Effective tier = the one with the highest minQty ≤ quantity; none → no discount.
+ * @param {Object} product - Product (doc or lean) with optional bulkTiers
+ * @param {number} unitPrice - Already-resolved unit price (base, variant or city)
+ * @param {number} quantity - Line quantity
+ * @returns {{ unitPrice: number, tier: ({minQty:number, discountPerUnit:number}|null) }}
+ */
+function applyBulkTier(product, unitPrice, quantity) {
+  let tier = null;
+  for (const t of product?.bulkTiers || []) {
+    if (t.minQty <= quantity && (!tier || t.minQty > tier.minQty)) tier = t;
+  }
+  if (!tier || !(tier.discountPerUnit > 0)) return { unitPrice, tier: null };
+  return {
+    unitPrice: Math.max(0, Math.round((unitPrice - tier.discountPerUnit) * 100) / 100),
+    tier: { minQty: tier.minQty, discountPerUnit: tier.discountPerUnit }
+  };
+}
+
+/**
  * Get pricing calculator with current settings
  */
 async function getPricingCalculator() {
@@ -492,5 +512,6 @@ async function addPricingCalculator(req, res, next) {
 module.exports = {
   PricingCalculator,
   getPricingCalculator,
-  addPricingCalculator
+  addPricingCalculator,
+  applyBulkTier
 };

@@ -6,7 +6,7 @@ const Merchant = require('../models/Merchant');
 const Address = require('../models/Address');
 const { verifyToken, requireCustomer, requireMerchant, requireMerchantOrAdmin, requireAdmin, optionalAuth } = require('../middleware/auth');
 const MerchantProduct = require('../models/MerchantProduct');
-const { getPricingCalculator } = require('../utils/pricingUtils');
+const { getPricingCalculator, applyBulkTier } = require('../utils/pricingUtils');
 const OrderLogService = require('../services/OrderLogService');
 const AbandonedCartService = require('../services/AbandonedCartService');
 const EmailService = require('../services/EmailService');
@@ -86,6 +86,11 @@ router.post('/calculate-cart-totals', [
         }
       }
 
+      // Bulk tier: flat ₹/unit off the resolved price (before merchant cap / GST)
+      const bulk = applyBulkTier(product, basePrice, item.quantity);
+      const listPrice = basePrice;
+      basePrice = bulk.unitPrice;
+
       // Get merchant base price (for split GST calculation)
       // Must be ≤ customer price to avoid inverted commission/GST
       let merchantPrice = basePrice * 0.8; // Default fallback
@@ -119,10 +124,11 @@ router.post('/calculate-cart-totals', [
       const gstType = product.gstType || 'exclusive';
       const gstCalc = pricingCalculator.calculateProductGST(basePrice, gstRate, gstType);
 
-      // Get display price for showing to customer
-      const displayPrice = item.variantLabel
-        ? pricingCalculator.calculateDisplayPriceWithGST(basePrice, gstRate, gstType)
+      // Get display price for showing to customer (bulk ₹/unit comes off the shown price as-is)
+      const listDisplayPrice = item.variantLabel
+        ? pricingCalculator.calculateDisplayPriceWithGST(listPrice, gstRate, gstType)
         : await pricingCalculator.getDisplayPrice(product, cityId);
+      const displayPrice = applyBulkTier(product, listDisplayPrice, item.quantity).unitPrice;
 
       // Get GST mode to determine which prices to pass to calculateOrderTotals
       const gstMode = pricingCalculator.settings.gstMode || 'no-gst';
@@ -150,7 +156,8 @@ router.post('/calculate-cart-totals', [
         merchantPrice: merchantPriceForCalculation, // Merchant price for split GST calculation
         gstRate: gstRate,
         gstType: gstType,
-        weight: product.weight || 0
+        weight: product.weight || 0,
+        bulkDiscountPerUnit: bulk.tier ? bulk.tier.discountPerUnit : 0
       });
     }
 
@@ -177,7 +184,8 @@ router.post('/calculate-cart-totals', [
         productName: item.productName,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        totalPrice: item.totalPrice
+        totalPrice: item.totalPrice,
+        bulkDiscountPerUnit: item.bulkDiscountPerUnit
       })),
       subtotalBeforeGST: totals.subtotalBeforeGST,
       subtotal: totals.subtotal,
@@ -302,6 +310,11 @@ router.post('/', [
         }
       }
 
+      // Bulk tier: flat ₹/unit off the resolved price (before merchant cap / GST)
+      const bulk = applyBulkTier(product, basePrice, item.quantity);
+      const listPrice = basePrice;
+      basePrice = bulk.unitPrice;
+
       // Get merchant base price (for split GST calculation)
       // Must always be ≤ customer price to avoid inverted commission/GST
       let merchantPrice = basePrice * 0.8; // Default fallback (80% of customer price)
@@ -336,10 +349,11 @@ router.post('/', [
 
       const gstRate = product.gstRate || 18;
 
-      // Get display price for showing to customer (affected by display mode)
-      const displayPrice = item.variantLabel
-        ? pricingCalculator.calculateDisplayPriceWithGST(basePrice, gstRate, product.gstType || 'exclusive')
+      // Get display price for showing to customer (affected by display mode; bulk ₹/unit comes off as-is)
+      const listDisplayPrice = item.variantLabel
+        ? pricingCalculator.calculateDisplayPriceWithGST(listPrice, gstRate, product.gstType || 'exclusive')
         : await pricingCalculator.getDisplayPrice(product, cityId);
+      const displayPrice = applyBulkTier(product, listDisplayPrice, item.quantity).unitPrice;
 
       // Get GST mode to determine which prices to pass to calculateOrderTotals
       const gstMode = pricingCalculator.settings.gstMode || 'no-gst';
@@ -373,6 +387,7 @@ router.post('/', [
         merchantPrice: merchantPriceForCalculation, // Merchant price for split GST calculation
         gstRate: gstRate,
         variantLabel: item.variantLabel || null,
+        bulkDiscountPerUnit: bulk.tier ? bulk.tier.discountPerUnit : 0,
         assignedMerchantId: null, // assigned later
         itemStatus: 'pending'
       });

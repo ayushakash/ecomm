@@ -13,6 +13,7 @@ import { PageSpinner } from '../../components/ui/Spinner';
 import { useBulkWhatsApp } from '../../hooks/useBulkWhatsApp';
 import { effectivePrice, formatINR, priceUnit, priceText } from '../../utils/rates';
 import { IMAGE_SIZES, productImageProps } from '../../utils/productImage';
+import { bulkUnitPrice, displayTiers, getBulkTier, nextTier } from '../../utils/bulkPricing';
 import { useTranslation } from 'react-i18next';
 
 /** "L 20 × W 25 × H 5" from the stored dimensions (values only; no unit is stored). */
@@ -31,6 +32,9 @@ const specificationRows = (specs, t) =>
     .filter(([, value]) => value != null && value !== '' && typeof value !== 'object')
     .map(([key, value]) => ({ key, label: t(`detail.specLabels.${key}`, { defaultValue: key }), value: String(value) }));
 
+/** Quick-add chips next to the quantity stepper — large quantities without 50 taps. */
+const QUICK_ADD = [10, 25, 50];
+
 const ProductDetail = () => {
   const { t } = useTranslation('products');
   const { t: tl } = useTranslation('landing');
@@ -38,6 +42,8 @@ const ProductDetail = () => {
   const { addToCart, getCartItem } = useCart();
   const navigate = useNavigate();
   const [quantity, setQuantity] = useState(1);
+  // Raw text while the quantity box is being typed in (null = show `quantity`)
+  const [qtyText, setQtyText] = useState(null);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -96,21 +102,30 @@ const ProductDetail = () => {
   };
 
   const incrementQuantity = () => {
+    setQtyText(null);
     if (quantity < activeStock) {
       setQuantity(prev => prev + 1);
     }
   };
 
   const decrementQuantity = () => {
+    setQtyText(null);
     if (quantity > 1) {
       setQuantity(prev => prev - 1);
     }
   };
 
+  // Live update while typing; empty/0 keeps the last valid quantity until blur
   const handleQuantityInput = (e) => {
-    const val = parseInt(e.target.value, 10);
-    if (!val || val < 1) return setQuantity(1);
-    setQuantity(Math.min(val, activeStock));
+    const text = e.target.value.replace(/[^0-9]/g, '');
+    setQtyText(text);
+    const val = parseInt(text, 10);
+    if (val >= 1) setQuantity(Math.min(val, activeStock));
+  };
+
+  const quickAdd = (n) => {
+    setQtyText(null);
+    setQuantity(prev => Math.min(activeStock, prev + n));
   };
 
   // No <SEO> while loading: a pre-data snapshot would add a second JSON-LD graph.
@@ -146,6 +161,18 @@ const ProductDetail = () => {
     : { name: t('detail.allProducts', { lng: 'en' }), path: '/products' };
   const priceRows = pricedVariants(product);
   const specRows = specificationRows(product.specifications, t);
+
+  // Bulk rates come off the price being bought: the selected size (or the product
+  // price); before a size is picked, the cheapest size like the "From" price.
+  const canBuy = activeStock > 0 && (!hasVariants || selectedVariant);
+  const tierBasePrice = hasVariants && !selectedVariant ? (effectivePrice(product) ?? 0) : (activePrice ?? 0);
+  const tierUnit = priceUnit(product, selectedVariant) || '';
+  const tiers = displayTiers(product);
+  const appliedTier = canBuy ? getBulkTier(product, quantity) : null;
+  const unitNow = bulkUnitPrice(product, tierBasePrice, quantity);
+  const qtyTotal = unitNow * quantity;
+  const saved = (tierBasePrice - unitNow) * quantity;
+  const upcoming = canBuy ? nextTier(product, quantity) : null;
 
   return (
     <div className="bg-gray-50">
@@ -359,6 +386,43 @@ const ProductDetail = () => {
               )}
             </div>
 
+            {/* Bulk rate table — tap a row to jump to that quantity */}
+            {tiers.length > 0 && (
+              <section className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3">
+                <h2 className="text-sm font-extrabold text-amber-900">{t('detail.bulk.heading')}</h2>
+                <ul className="mt-2 space-y-1">
+                  {tiers.map((tier) => {
+                    const isApplied = appliedTier?.minQty === tier.minQty;
+                    return (
+                      <li key={tier.minQty}>
+                        <button
+                          type="button"
+                          onClick={() => { setQtyText(null); setQuantity(tier.minQty); }}
+                          disabled={!canBuy || tier.minQty > activeStock}
+                          className={`w-full flex flex-wrap items-center justify-between gap-2 px-2 py-2 rounded-lg text-left text-sm transition-colors disabled:cursor-default ${
+                            isApplied ? 'bg-amber-200 ring-2 ring-amber-500' : 'bg-white/70 hover:bg-amber-100'
+                          }`}
+                        >
+                          <span className="font-bold text-gray-900">{t('detail.bulk.row', { qty: tier.minQty, unit: tierUnit })}</span>
+                          <span className="flex items-center gap-2">
+                            <span className="font-extrabold text-gray-900">
+                              {t('detail.bulk.price', { price: formatINR(Math.max(0, tierBasePrice - tier.discountPerUnit)), unit: tierUnit })}
+                            </span>
+                            <span className="text-xs font-bold text-green-700 bg-green-100 px-1.5 py-0.5 rounded-full">
+                              {t('detail.bulk.off', { off: tier.discountPerUnit.toLocaleString('en-IN') })}
+                            </span>
+                            {isApplied && (
+                              <span className="text-xs font-bold text-white bg-amber-600 px-1.5 py-0.5 rounded-full">{t('detail.bulk.applied')}</span>
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+
             {/* Trust badges */}
             <div className="flex flex-wrap gap-2 text-xs font-semibold">
               <span className="inline-flex items-center bg-green-50 text-green-700 px-2.5 py-1 rounded-full">
@@ -386,6 +450,7 @@ const ProductDetail = () => {
                       onClick={() => {
                         setSelectedVariant(variant);
                         setQuantity(1);
+                        setQtyText(null);
                       }}
                       disabled={variant.stock <= 0}
                       className={`px-4 py-2 rounded-lg border-2 text-sm font-semibold transition-all ${
@@ -437,32 +502,75 @@ const ProductDetail = () => {
             {/* Quantity + Actions */}
             {/* For variant products: show actions only after a size is selected (or always show disabled state) */}
             <div className="space-y-3 pt-2 border-t border-gray-100">
-              {activeStock > 0 && (!hasVariants || selectedVariant) && (
-                <div className="flex items-center gap-3">
-                  <span className="text-sm font-medium text-gray-700">{t('detail.qty')}</span>
-                  <div className="flex items-center border border-gray-300 rounded-lg overflow-hidden h-11 focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-400 transition-colors">
-                    <button
-                      onClick={decrementQuantity}
-                      disabled={quantity <= 1}
-                      className="w-11 h-full shrink-0 flex items-center justify-center hover:bg-gray-100 disabled:opacity-40 transition-colors"
-                    >
-                      <MinusIcon className="h-5 w-5" />
-                    </button>
-                    <input
-                      type="number"
-                      min={1}
-                      max={activeStock}
-                      value={quantity}
-                      onChange={handleQuantityInput}
-                      className="w-20 h-full text-center text-base font-bold border-x border-gray-300 focus:outline-none caret-brand-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                    />
-                    <button
-                      onClick={incrementQuantity}
-                      disabled={quantity >= activeStock}
-                      className="w-11 h-full shrink-0 flex items-center justify-center hover:bg-gray-100 disabled:opacity-40 transition-colors"
-                    >
-                      <PlusIcon className="h-5 w-5" />
-                    </button>
+              {canBuy && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label htmlFor="pd-qty" className="text-sm font-medium text-gray-700">{t('detail.qty')}</label>
+                    <div className="flex items-center border-2 border-gray-300 rounded-lg overflow-hidden h-12 focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-400 transition-colors">
+                      <button
+                        onClick={decrementQuantity}
+                        disabled={quantity <= 1}
+                        aria-label="-1"
+                        className="w-11 h-full shrink-0 flex items-center justify-center hover:bg-gray-100 disabled:opacity-40 transition-colors"
+                      >
+                        <MinusIcon className="h-5 w-5" />
+                      </button>
+                      <input
+                        id="pd-qty"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        aria-describedby="pd-qty-hint"
+                        value={qtyText ?? String(quantity)}
+                        onChange={handleQuantityInput}
+                        onFocus={(e) => e.target.select()}
+                        onBlur={() => setQtyText(null)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                        className="w-20 h-full text-center text-lg font-extrabold bg-white border-x-2 border-gray-300 underline decoration-dotted decoration-gray-400 underline-offset-4 cursor-text focus:outline-none focus:bg-brand-50 caret-brand-500"
+                      />
+                      <button
+                        onClick={incrementQuantity}
+                        disabled={quantity >= activeStock}
+                        aria-label="+1"
+                        className="w-11 h-full shrink-0 flex items-center justify-center hover:bg-gray-100 disabled:opacity-40 transition-colors"
+                      >
+                        <PlusIcon className="h-5 w-5" />
+                      </button>
+                    </div>
+                    <div className="flex gap-2" role="group" aria-label={t('detail.quickAdd')}>
+                      {QUICK_ADD.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => quickAdd(n)}
+                          disabled={quantity >= activeStock}
+                          className="h-10 min-w-[3.25rem] px-3 rounded-full border-2 border-brand-300 bg-brand-50 text-brand-700 text-sm font-extrabold hover:bg-brand-100 disabled:opacity-40 transition-colors"
+                        >
+                          +{n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <p id="pd-qty-hint" className="text-xs text-gray-500">✎ {t('detail.typeHint')}</p>
+
+                  {/* Live line total at the (bulk) unit price */}
+                  <div className="rounded-lg bg-gray-50 border border-gray-200 px-3 py-2 text-sm space-y-0.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-gray-600">{t('detail.lineTotal', { qty: quantity, unit: tierUnit })}</span>
+                      <span className="text-base font-extrabold text-gray-900">{formatINR(qtyTotal)}</span>
+                    </div>
+                    {saved > 0 && (
+                      <p className="font-bold text-green-700">{t('detail.youSave', { amount: formatINR(saved) })}</p>
+                    )}
+                    {upcoming && upcoming.minQty <= activeStock && (
+                      <p className="font-semibold text-amber-800">
+                        {t('detail.bulk.next', {
+                          count: upcoming.minQty - quantity,
+                          price: formatINR(Math.max(0, tierBasePrice - upcoming.discountPerUnit)),
+                          unit: tierUnit
+                        })}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}

@@ -26,6 +26,7 @@ import type { RootStackScreenProps } from '../../navigation/types';
 import { getErrorMessage } from '../../services/api';
 import { colors, fonts, radii, SCREEN_PADDING, shadows, spacing } from '../../theme';
 import type { Product, ProductVariant } from '../../types/models';
+import { bulkUnitPrice, getBulkTier, nextTier, sortedTiers } from '../../utils/bulkPricing';
 import { formatPrice } from '../../utils/pricing';
 import { toast } from '../../utils/toast';
 import { openExternal } from '../../utils/whatsapp';
@@ -35,6 +36,8 @@ import { VariantSelector } from './components/VariantSelector';
 
 const DESCRIPTION_CLAMP = 220;
 const LOW_STOCK = 10;
+/** Quick-add chips under the stepper (large orders without 50 taps). */
+const QUICK_ADD = [10, 25, 50] as const;
 
 /** Port of client/src/pages/products/ProductDetail.js. */
 export default function ProductDetailScreen({ navigation, route }: RootStackScreenProps<'ProductDetail'>) {
@@ -49,7 +52,7 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
   const { getCartItem, cartCount } = useCart();
   const { currentCity } = useLocation();
   const addToCart = useAddToCart();
-  const { number: waNumber, getWhatsAppLink, callToOrder } = useBulkWhatsApp();
+  const { number: waNumber, callToOrder } = useBulkWhatsApp();
 
   const [quantity, setQuantity] = useState(1);
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
@@ -156,10 +159,36 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
   const categoryId = typeof product.category === 'object' && product.category ? product.category._id : undefined;
   const minVariantPrice = hasVariants ? Math.min(...variants.map((v) => v.price)) : 0;
   const showQuantity = activeStock > 0 && !needsSize;
-  const bulkMinQty = product.bulkMinQty ?? 0;
   const description = product.description?.trim() ?? '';
   const clampDescription = description.length > DESCRIPTION_CLAMP;
   const images = product.images ?? [];
+  const unit = product.unit ?? '';
+
+  // Bulk tiers apply to the line's total quantity once added (existing cart qty + this selection).
+  const tiers = sortedTiers(product.bulkTiers);
+  const unitPrice = activePrice ?? 0;
+  const cartQty = cartItem?.quantity ?? 0;
+  const lineQty = quantity + cartQty;
+  const activeTier = needsSize ? null : getBulkTier(tiers, lineQty);
+  const upcomingTier = needsSize ? null : nextTier(tiers, lineQty);
+  const effectiveUnitPrice = bulkUnitPrice(unitPrice, tiers, lineQty);
+  const savings = (unitPrice - effectiveUnitPrice) * quantity;
+  /** Quantity to select so the line reaches `minQty`, or null when stock can't cover it. */
+  const qtyForTier = (minQty: number): number | null => {
+    const needed = Math.max(1, minQty - cartQty);
+    return needed <= activeStock ? needed : null;
+  };
+  const reachTier = (minQty: number) => {
+    const next = qtyForTier(minQty);
+    if (next === null) return;
+    Haptics.selectionAsync().catch(() => {});
+    setQuantity(next);
+  };
+  const quickAdd = (count: number) => {
+    Haptics.selectionAsync().catch(() => {});
+    setQuantity((q) => Math.min(activeStock, q + count));
+  };
+  const nudgeQty = upcomingTier ? qtyForTier(upcomingTier.minQty) : null;
 
   let stockBadge: { label: string; tone: BadgeTone; icon: 'checkmark-circle' | 'alert-circle' | 'close-circle' | 'resize' };
   if (productSoldOut) stockBadge = { label: t('stock.outOfStock'), tone: 'danger', icon: 'close-circle' };
@@ -234,16 +263,67 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
               <VariantSelector variants={variants} selectedLabel={selectedLabel} unit={product.unit} onSelect={selectVariant} />
             )}
             {showQuantity && (
-              <View style={[styles.qtyRow, hasVariants && styles.qtyRowSpaced]}>
-                <View style={styles.flex}>
-                  <Text variant="title" weight="bold">
-                    {t('detail.quantity')}
-                  </Text>
+              <View style={[hasVariants && styles.qtyRowSpaced]}>
+                <View style={styles.qtyRow}>
+                  <View style={styles.flex}>
+                    <Text variant="title" weight="bold">
+                      {t('detail.quantity')}
+                    </Text>
+                    <Text variant="caption" color="textSecondary">
+                      {t('detail.qtyTotal', { price: formatPrice(effectiveUnitPrice * quantity), quantity, unit })}
+                    </Text>
+                    {savings > 0 && (
+                      <Text variant="caption" weight="bold" color="successDark">
+                        {t('detail.youSave', { amount: formatPrice(savings) })}
+                      </Text>
+                    )}
+                  </View>
+                  <DetailStepper value={quantity} max={activeStock} onChange={setQuantity} />
+                </View>
+                <View style={styles.typeHint}>
+                  <Icon name="create-outline" size={14} color="textSecondary" />
                   <Text variant="caption" color="textSecondary">
-                    {t('detail.qtyTotal', { price: formatPrice((activePrice ?? 0) * quantity), quantity, unit: product.unit ?? '' })}
+                    {t('detail.typeQty')}
                   </Text>
                 </View>
-                <DetailStepper value={quantity} max={activeStock} onChange={setQuantity} />
+                {activeStock > 1 && (
+                  <View style={styles.quickRow}>
+                    {QUICK_ADD.map((count) => {
+                      const disabled = quantity >= activeStock;
+                      return (
+                        <Pressable
+                          key={count}
+                          onPress={() => quickAdd(count)}
+                          disabled={disabled}
+                          accessibilityRole="button"
+                          accessibilityLabel={t('detail.quickAddA11y', { count })}
+                          style={({ pressed }) => [styles.quickChip, pressed && styles.quickChipPressed, disabled && styles.stepDisabled]}
+                        >
+                          <Text variant="h3" weight="extrabold" color="secondaryDark">
+                            +{count}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+                {!!upcomingTier && nudgeQty !== null && (
+                  <Pressable
+                    onPress={() => reachTier(upcomingTier.minQty)}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.nudge, pressed && styles.pressed]}
+                  >
+                    <Icon name="trending-down" size={16} color="successDark" />
+                    <Text variant="label" weight="bold" color="successDark" style={styles.flex}>
+                      {t('detail.bulkRates.nudge', {
+                        count: upcomingTier.minQty - lineQty,
+                        price: formatPrice(Math.max(0, unitPrice - upcomingTier.discountPerUnit)),
+                        unit,
+                      })}
+                    </Text>
+                    <Icon name="add-circle" size={20} color="successDark" />
+                  </Pressable>
+                )}
               </View>
             )}
             {needsSize && (
@@ -254,6 +334,57 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
                 </Text>
               </View>
             )}
+          </View>
+        )}
+
+        {/* Bulk rate table */}
+        {tiers.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.bulkTable}>
+              <View style={styles.bulkTableHeader}>
+                <Icon name="pricetags" size={18} color="successDark" />
+                <View style={styles.flex}>
+                  <Text variant="h3" color="successDark">
+                    {t('detail.bulkRates.title')}
+                  </Text>
+                  <Text variant="caption" color="textSecondary">
+                    {t('detail.bulkRates.subtitle', { unit })}
+                  </Text>
+                </View>
+              </View>
+              {tiers.map((tier) => {
+                const isActive = activeTier?.minQty === tier.minQty;
+                const target = needsSize ? null : qtyForTier(tier.minQty);
+                const label = needsSize
+                  ? `${tier.minQty}+ ${unit}`
+                  : t('detail.bulkRates.row', {
+                      qty: tier.minQty,
+                      unit,
+                      price: formatPrice(Math.max(0, unitPrice - tier.discountPerUnit)),
+                    });
+                return (
+                  <Pressable
+                    key={tier.minQty}
+                    onPress={() => reachTier(tier.minQty)}
+                    disabled={target === null}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isActive }}
+                    style={({ pressed }) => [styles.bulkTierRow, isActive && styles.bulkTierRowActive, pressed && styles.pressed]}
+                  >
+                    <Text variant="body" weight={isActive ? 'extrabold' : 'semibold'} style={styles.flex}>
+                      {label}
+                    </Text>
+                    {isActive ? (
+                      <Badge label={t('detail.bulkRates.applied')} tone="success" solid icon="checkmark-circle" size="md" />
+                    ) : (
+                      <Text variant="label" weight="bold" color="successDark">
+                        {t('detail.bulkRates.off', { amount: formatPrice(tier.discountPerUnit) })}
+                      </Text>
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
         )}
 
@@ -279,39 +410,6 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
         {/* Order by chat / phone (web: always when a number is configured) */}
         {!!waNumber && (
           <View style={styles.section}>
-            {bulkMinQty > 0 && (
-              <Pressable
-                onPress={() =>
-                  openExternal(
-                    getWhatsAppLink(
-                      {
-                        name: selectedVariant ? `${product.name} (${selectedVariant.label})` : product.name,
-                        sku: selectedVariant?.sku || product.sku,
-                        unit: product.unit,
-                      },
-                      Math.max(quantity, bulkMinQty),
-                    ),
-                    t('detail.whatsappUnavailable'),
-                  )
-                }
-                style={({ pressed }) => [styles.bulk, pressed && styles.pressed]}
-                accessibilityRole="link"
-                accessibilityLabel={t('detail.bulk.a11y', { qty: bulkMinQty, unit: product.unit ?? '' })}
-              >
-                <View style={styles.bulkIcon}>
-                  <Icon name="cube" size={20} color="secondaryDark" />
-                </View>
-                <View style={styles.flex}>
-                  <Text variant="label" weight="bold">
-                    {t('detail.bulk.title', { qty: bulkMinQty, unit: product.unit ?? '' })}
-                  </Text>
-                  <Text variant="caption" color="textSecondary">
-                    {t('detail.bulk.subtitle')}
-                  </Text>
-                </View>
-                <Icon name="chevron-forward" size={18} color="textMuted" />
-              </Pressable>
-            )}
             <View style={styles.contactRow}>
               <Button title={t('detail.orderWhatsApp')} variant="whatsapp" size="sm" leftIcon="logo-whatsapp" onPress={orderOnWhatsApp} style={styles.flex} />
               <Button title={t('detail.callToOrder')} variant="outline" size="sm" leftIcon="call" onPress={callToOrder} style={styles.flex} />
@@ -419,10 +517,12 @@ function buildSpecRows(specs: Product['specifications']): { label: string; value
   });
 }
 
-/** Detail-page quantity: minimum 1 (web), maximum stock, typed values clamp. */
+/** Detail-page quantity: minimum 1 (web), maximum stock, typed values clamp. The middle box is a visibly editable field. */
 function DetailStepper({ value, max, onChange }: { value: number; max: number; onChange(next: number): void }) {
   const { t } = useTranslation('products');
   const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+  const inputRef = useRef<TextInput>(null);
   useEffect(() => setDraft(String(value)), [value]);
 
   const step = (next: number) => {
@@ -445,20 +545,29 @@ function DetailStepper({ value, max, onChange }: { value: number; max: number; o
         accessibilityRole="button"
         accessibilityLabel={t('detail.decreaseQty')}
       >
-        <Icon name="remove" size={20} />
+        <Icon name="remove" size={22} />
       </Pressable>
-      <TextInput
-        value={draft}
-        onChangeText={(v) => setDraft(v.replace(/[^0-9]/g, ''))}
-        onEndEditing={commit}
-        onSubmitEditing={commit}
-        keyboardType="number-pad"
-        returnKeyType="done"
-        selectTextOnFocus
-        maxLength={5}
-        accessibilityLabel={t('detail.quantity')}
-        style={styles.stepInput}
-      />
+      <Pressable onPress={() => inputRef.current?.focus()} style={[styles.stepBox, focused && styles.stepBoxFocused]}>
+        <TextInput
+          ref={inputRef}
+          value={draft}
+          onChangeText={(v) => setDraft(v.replace(/[^0-9]/g, ''))}
+          onEndEditing={commit}
+          onSubmitEditing={commit}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          keyboardType="number-pad"
+          returnKeyType="done"
+          selectTextOnFocus
+          maxLength={5}
+          accessibilityLabel={t('detail.quantity')}
+          accessibilityHint={t('detail.typeQty')}
+          style={styles.stepInput}
+        />
+        <View style={styles.stepPencil} pointerEvents="none">
+          <Icon name="pencil" size={11} color="textMuted" />
+        </View>
+      </Pressable>
       <Pressable
         onPress={() => step(value + 1)}
         disabled={value >= max}
@@ -466,7 +575,7 @@ function DetailStepper({ value, max, onChange }: { value: number; max: number; o
         accessibilityRole="button"
         accessibilityLabel={t('detail.increaseQty')}
       >
-        <Icon name="add" size={20} />
+        <Icon name="add" size={22} />
       </Pressable>
     </View>
   );
@@ -523,6 +632,51 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
   },
+  typeHint: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.xs, marginTop: spacing.xs },
+  quickRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
+  quickChip: {
+    flex: 1,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.md,
+    borderWidth: 1.5,
+    borderColor: colors.secondary,
+    backgroundColor: colors.secondarySoft,
+  },
+  quickChipPressed: { backgroundColor: colors.secondary },
+  nudge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.md,
+    minHeight: 44,
+    borderRadius: radii.md,
+    backgroundColor: colors.successSoft,
+    borderWidth: 1,
+    borderColor: colors.success,
+    borderStyle: 'dashed',
+  },
+  bulkTable: {
+    borderRadius: radii.md,
+    borderWidth: 1.5,
+    borderColor: colors.success,
+    backgroundColor: colors.successSoft,
+    overflow: 'hidden',
+  },
+  bulkTableHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md },
+  bulkTierRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 48,
+    paddingHorizontal: spacing.md,
+    backgroundColor: colors.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  bulkTierRowActive: { backgroundColor: colors.successSoft, borderLeftWidth: 4, borderLeftColor: colors.success },
   hint: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md },
   inCart: {
     flexDirection: 'row',
@@ -535,26 +689,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     backgroundColor: colors.successSoft,
   },
-  bulk: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.secondarySoft,
-    borderWidth: 1,
-    borderColor: colors.secondary,
-    borderStyle: 'dashed',
-  },
-  bulkIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   contactRow: { flexDirection: 'row', gap: spacing.md },
   sectionTitle: { marginBottom: spacing.sm },
   description: { lineHeight: 21 },
@@ -566,27 +700,34 @@ const styles = StyleSheet.create({
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 44,
+    height: 52,
     borderRadius: radii.md,
     borderWidth: 1.5,
     borderColor: colors.border,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceMuted,
     overflow: 'hidden',
   },
-  stepBtn: { width: 44, height: '100%', alignItems: 'center', justifyContent: 'center' },
+  stepBtn: { width: 48, height: '100%', alignItems: 'center', justifyContent: 'center' },
   stepDisabled: { opacity: 0.35 },
+  stepBox: {
+    width: 76,
+    height: 42,
+    borderRadius: radii.sm,
+    borderWidth: 2,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    justifyContent: 'center',
+  },
+  stepBoxFocused: { borderColor: colors.secondary },
   stepInput: {
-    width: 64,
     height: '100%',
     textAlign: 'center',
     fontFamily: fonts.extrabold,
-    fontSize: 16,
+    fontSize: 18,
     color: colors.text,
     paddingVertical: 0,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderColor: colors.border,
   },
+  stepPencil: { position: 'absolute', top: 3, right: 4 },
   bar: {
     position: 'absolute',
     left: 0,

@@ -80,10 +80,21 @@
     "sizesAvailable_one": "{{count}} साइज़ मिलेगा",
     "sizesAvailable_other": "{{count}} साइज़ मिलेंगे",
     "deliveryNote": "~60 मिनट में डिलीवरी · डिलीवरी पर नकद",
-    "bulk": "थोक में? {{qty}}+ {{unit}}",
+    "bulkRate": "थोक रेट",
+    "bulkTier": "{{qty}}+ {{unit}}: {{price}}",
     "chooseOptions": "विकल्प चुनें",
     "quantity": "मात्रा",
-    "add": "डालें"
+    "add": "डालें",
+    "bulkRibbon": "थोक रेट ↓ ₹{{amount}}",
+    "tierTitle": "ज़्यादा लें, कम दाम",
+    "tierLabel": "{{qty}}+ {{unit}}",
+    "tierOff": "{{amount}} कम/{{unit}}",
+    "tierApplied": "✓ थोक रेट लगा: {{price}} × {{qty}} = {{total}}",
+    "lineCalc": "{{price}} × {{qty}} = {{total}}",
+    "saving": "{{amount}} बचत",
+    "nextTier": "{{count}} और लें → {{price}}/{{unit}}",
+    "addChip": "{{count}} और डालें",
+    "editQty": "मात्रा बदलें"
   },
   "categoryCard": {
     "productCount_one": "{{count}} प्रोडक्ट",

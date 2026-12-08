@@ -17,6 +17,7 @@ import { getErrorMessage, orderAPI } from '../../services/api';
 import { colors, radii, SCREEN_PADDING, shadows, spacing } from '../../theme';
 import type { Address, CreateOrderInput } from '../../types/models';
 import { DELIVERY_WINDOW_LABEL, getDeliveryWindowMessage, isWithinDeliveryHours } from '../../utils/deliveryHours';
+import { lineTotal, lineUnitPrice } from '../../utils/bulkPricing';
 import { formatPrice } from '../../utils/pricing';
 import { toast } from '../../utils/toast';
 import { AddressDetails, AddressIcon, AddressPickerSheet } from './components/AddressCard';
@@ -107,7 +108,7 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
     },
   });
 
-  const localSubtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const localSubtotal = cart.reduce((sum, item) => sum + lineTotal(item), 0);
   const cityMismatch =
     !!cartCity && !!selectedAddress?.city && cartCity.toLowerCase() !== selectedAddress.city.toLowerCase();
   // Banner variant (web): only meaningful once merchants are known for the address.
@@ -185,12 +186,12 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
       items: cart.map((item) => ({
         productId: item._id,
         productName: item.name,
-        unitPrice: item.price,
+        unitPrice: lineUnitPrice(item),
         quantity: item.quantity,
         unit: item.unit,
         sku: item.sku,
         variantLabel: item.variantLabel || null,
-        totalPrice: item.price * item.quantity,
+        totalPrice: lineTotal(item),
       })),
       subtotal: totals.subtotal,
       tax: totals.tax,
@@ -380,11 +381,11 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
                     </Text>
                   )}
                   <Text variant="caption" color="textSecondary">
-                    {t('summary.itemLine', { quantity: item.quantity, price: formatPrice(item.price), unit: item.unit })}
+                    {t('summary.itemLine', { quantity: item.quantity, price: formatPrice(lineUnitPrice(item)), unit: item.unit })}
                   </Text>
                 </View>
                 <Text variant="title" color="primary">
-                  {formatPrice(item.price * item.quantity)}
+                  {formatPrice(lineTotal(item))}
                 </Text>
               </View>
             ))}

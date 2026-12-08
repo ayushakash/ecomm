@@ -103,6 +103,18 @@
     "allProducts": "प्रोडक्ट्स",
     "moreLinks": "{{category}} पर और जानकारी",
     "qty": "मात्रा",
+    "quickAdd": "जल्दी जोड़ें",
+    "typeHint": "नंबर पर टैप करके मात्रा लिखें",
+    "lineTotal": "{{qty}} {{unit}} का कुल",
+    "youSave": "आपकी बचत {{amount}}",
+    "bulk": {
+      "heading": "थोक रेट — ज़्यादा लें, कम दाम दें",
+      "row": "{{qty}}+ {{unit}}",
+      "price": "{{price}}/{{unit}}",
+      "off": "₹{{off}} कम",
+      "applied": "लागू",
+      "next": "{{count}} और जोड़ें, {{price}}/{{unit}} पाएं"
+    },
     "addMore": "और डालें",
     "addToCart": "कार्ट में डालें",
     "buyNow": "अभी खरीदें",

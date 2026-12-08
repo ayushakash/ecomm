@@ -10,7 +10,11 @@
     "itemCount_other": "{{count}} आइटम"
   },
   "item": {
-    "remove": "आइटम हटाएं"
+    "remove": "आइटम हटाएं",
+    "quantity": "मात्रा — टैप करके लिखें",
+    "typeHint": "मात्रा लिखें",
+    "bulkApplied": "थोक रेट {{qty}}+ · ₹{{off}}/{{unit}} कम",
+    "nextTier": "{{count}} और जोड़ें, {{price}}/{{unit}} पाएं"
   },
   "continueShopping": "और खरीदारी करें",
   "summary": {
@@ -39,7 +43,6 @@
     "proceedToCheckout": "चेकआउट करें",
     "whatsappOrder": "WhatsApp पर ऑर्डर करें — लॉग इन की ज़रूरत नहीं",
     "callToOrder": "कॉल करके ऑर्डर करें",
-    "callToOrderBulk": "कॉल करके ऑर्डर करें — थोक में सबसे अच्छा रेट",
     "clearCart": "कार्ट खाली करें"
   }
 }

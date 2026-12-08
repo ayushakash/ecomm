@@ -27,6 +27,16 @@
       "line2": "brands"
     }
   },
+  "promo": {
+    "bulkTitle": "Buy more,",
+    "bulkHighlight": "pay less",
+    "bulkBody": "Bulk rates are shown on every product — the lower rate applies automatically in your cart.",
+    "shopNow": "Shop now",
+    "orderTitle": "Order on WhatsApp or call",
+    "orderBody": "Send your material list or call us — delivery to your site in about 60 minutes.",
+    "orderMessage": "Hi, I want to order building materials from Chardeevari.",
+    "call": "Call to order"
+  },
   "search": {
     "placeholder": "Search materials..."
   },
@@ -85,9 +95,5 @@
     "noOther": "You don't have any other saved addresses",
     "manage": "Manage Addresses",
     "cancel": "Cancel"
-  },
-  "bulk": {
-    "button": "Bulk Order",
-    "whatsappMessage": "Hi, I want to place a bulk order for construction materials.\nPlease share the pricing and availability."
   }
 }

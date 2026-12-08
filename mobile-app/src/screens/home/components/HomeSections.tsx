@@ -39,7 +39,7 @@ export interface PromoRowProps {
   onCall: () => void;
 }
 
-/** Calculator entry card + bulk-order WhatsApp / call CTA (web floating "Bulk Order" button). */
+/** Calculator entry card + plain "order on WhatsApp / call" card (no price claims). */
 export function PromoRow({ onCalculator, onWhatsApp, onCall }: PromoRowProps) {
   const { t } = useTranslation('home');
   return (
@@ -69,10 +69,10 @@ export function PromoRow({ onCalculator, onWhatsApp, onCall }: PromoRowProps) {
           <MaterialCommunityIcons name="truck-delivery-outline" size={26} color={colors.secondary} />
           <View style={styles.flex}>
             <Text variant="title" weight="extrabold" color="textInverse">
-              {t('promo.bulkTitle')}
+              {t('promo.orderTitle')}
             </Text>
             <Text variant="caption" style={styles.bulkSub}>
-              {t('promo.bulkBody')}
+              {t('promo.orderBody')}
             </Text>
           </View>
         </View>

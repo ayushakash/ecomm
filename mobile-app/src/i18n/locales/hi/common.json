@@ -102,12 +102,28 @@
     "sizes_other": "{{count}} साइज़ उपलब्ध",
     "perUnit": "प्रति {{unit}}",
     "from": "शुरू",
-    "bulk": "थोक? {{qty}}+ {{unit}}"
+    "bulkRate": "थोक रेट · {{qty}}+ पर ₹{{off}} कम",
+    "bulkRibbon": "थोक रेट ↓ ₹{{off}}",
+    "tierOff": "₹{{amount}} कम/{{unit}}",
+    "buyMorePayLess": "ज़्यादा लें, कम दाम",
+    "tierApplied": "✓ थोक रेट लगा: ",
+    "saving": "₹{{amount}} बचत",
+    "moreFor": "{{qty}} और लें → ₹{{price}}/{{unit}}",
+    "addQty": "{{qty}} और जोड़ें",
+    "units": {
+      "bag": "बोरी",
+      "piece": "पीस",
+      "ton": "टन",
+      "kg": "किलो",
+      "cubic-meter": "घन मीटर",
+      "sq-ft": "वर्ग फुट"
+    }
   },
   "quantity": {
     "label": "मात्रा",
     "decrease": "मात्रा कम करें",
-    "increase": "मात्रा बढ़ाएं"
+    "increase": "मात्रा बढ़ाएं",
+    "typeHint": "मात्रा लिखें"
   },
   "search": {
     "searchFor": "खोजें ",

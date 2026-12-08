@@ -10,6 +10,13 @@ const { getPricingCalculator } = require('../utils/pricingUtils');
 
 const router = express.Router();
 
+// Bulk pricing tiers: [{ minQty: int ≥ 2, discountPerUnit: ₹ ≥ 0 }]
+const bulkTierValidators = [
+  body('bulkTiers').optional().isArray().withMessage('Bulk tiers must be a list'),
+  body('bulkTiers.*.minQty').isInt({ min: 2 }).withMessage('Bulk tier min qty must be a whole number of at least 2').toInt(),
+  body('bulkTiers.*.discountPerUnit').isFloat({ min: 0 }).withMessage('Bulk tier discount must be 0 or more').toFloat(),
+];
+
 // @route   POST /api/products
 /**
  * POST /products
@@ -39,6 +46,7 @@ router.post(
       .optional()
       .isString()
       .withMessage("Unit must be a string"),
+    ...bulkTierValidators,
   ],
   async (req, res) => {
      console.log("REQ BODY", req.body);
@@ -48,7 +56,7 @@ router.post(
         return res.status(400).json({ errors: errors.array() });
       }
 
-      const { category, name, description, images, specifications, tags, price, unit, gstRate, gstType, variants, bulkMinQty } = req.body;
+      const { category, name, description, images, specifications, tags, price, unit, gstRate, gstType, variants, bulkMinQty, bulkTiers } = req.body;
 
       console.log('📥 Received images:', images);
       console.log('📥 Images type:', typeof images);
@@ -78,6 +86,7 @@ router.post(
           gstType: gstType || 'exclusive',
           variants: variants || [],
           bulkMinQty: bulkMinQty !== undefined ? bulkMinQty : 10,
+          bulkTiers: bulkTiers || [],
           enabled: true,
         });
 
@@ -504,7 +513,8 @@ router.put('/:id', [
   body('price').optional().isFloat({ min: 0 }).withMessage('Price must be a positive number'),
   body('unit').optional().isIn(['kg', 'ton', 'bag', 'piece', 'cubic-meter', 'sq-ft']).withMessage('Invalid unit'),
   body('stock').optional().isInt({ min: 0 }).withMessage('Stock must be a non-negative integer'),
-  body('enabled').optional().isBoolean().withMessage('Enabled must be a boolean')
+  body('enabled').optional().isBoolean().withMessage('Enabled must be a boolean'),
+  ...bulkTierValidators
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -530,7 +540,7 @@ router.put('/:id', [
     const allowedUpdates = [
       'name', 'description', 'category', 'price', 'unit', 'stock',
       'enabled', 'images', 'specifications', 'tags', 'minOrderQuantity', 'deliveryTime',
-      'gstRate', 'gstType', 'variants', 'bulkMinQty'
+      'gstRate', 'gstType', 'variants', 'bulkMinQty', 'bulkTiers'
     ];
 
     allowedUpdates.forEach(field => {
@@ -552,6 +562,10 @@ router.put('/:id', [
     });
   } catch (error) {
     console.error('Update product error:', error);
+    if (error.name === 'ValidationError') {
+      const fields = Object.values(error.errors).map((e) => e.message).join('; ');
+      return res.status(400).json({ message: fields });
+    }
     res.status(500).json({ message: 'Server error' });
   }
 });

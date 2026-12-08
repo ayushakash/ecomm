@@ -164,11 +164,6 @@
       "units_other": "{{count}} units in your cart",
       "view": "View cart"
     },
-    "bulk": {
-      "a11y": "Bulk order {{qty}} plus {{unit}} on WhatsApp",
-      "title": "Buying {{qty}}+ {{unit}}?",
-      "subtitle": "Get special bulk pricing on WhatsApp"
-    },
     "orderWhatsApp": "Order on WhatsApp",
     "callToOrder": "Call to Order",
     "description": "Description",
@@ -179,6 +174,17 @@
     "addToCart": "Add to Cart",
     "buyNow": "Buy Now",
     "decreaseQty": "Decrease quantity",
-    "increaseQty": "Increase quantity"
+    "increaseQty": "Increase quantity",
+    "typeQty": "Tap the number to type quantity",
+    "quickAddA11y": "Add {{count}} more",
+    "youSave": "You save {{amount}}",
+    "bulkRates": {
+      "title": "Bulk rate",
+      "subtitle": "Buy more, pay less per {{unit}}",
+      "row": "{{qty}}+ {{unit}}: {{price}}/{{unit}}",
+      "off": "{{amount}} off",
+      "applied": "Applied",
+      "nudge": "Add {{count}} more to get {{price}}/{{unit}}"
+    }
   }
 }

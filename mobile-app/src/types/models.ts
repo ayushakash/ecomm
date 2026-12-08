@@ -41,6 +41,13 @@ export interface ProductVariant {
   sku?: string;
 }
 
+export interface BulkTier {
+  /** Integer ≥ 2. */
+  minQty: number;
+  /** ₹ off per unit (applies to the resolved base/variant/city price). */
+  discountPerUnit: number;
+}
+
 export interface Product {
   _id: string;
   name: string;
@@ -64,8 +71,10 @@ export interface Product {
   mrp?: number;
   unit: ProductUnit | string;
   weight?: number;
-  /** Qty threshold to surface bulk WhatsApp CTA (0 = hidden). */
+  /** Legacy admin field; not shown to customers (bulk pricing lives in bulkTiers). */
   bulkMinQty?: number;
+  /** Quantity tiers: flat ₹ off per unit once the line reaches minQty (utils/bulkPricing). */
+  bulkTiers?: BulkTier[];
   gstRate?: number;
   gstType?: GstType;
   variants?: ProductVariant[];
@@ -180,6 +189,8 @@ export interface CartItem {
   stock: number;
   sku?: string;
   weight: number;
+  /** Product's quantity tiers, copied on add and refreshed by syncCartPrices. */
+  bulkTiers?: BulkTier[];
   gstRate?: number;
   gstType?: GstType;
   /** Present on items carried over from older carts; checkout validates against merchantIds. */

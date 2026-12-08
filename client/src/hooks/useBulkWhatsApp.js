@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { settingsAPI } from '../services/api';
+import { lineTotal } from '../utils/bulkPricing';
 
 export const useBulkWhatsApp = () => {
   const { data } = useQuery({
@@ -21,28 +22,16 @@ export const useBulkWhatsApp = () => {
   const callDigits = String(callRaw).replace(/\D/g, '');
   const callNumber = callDigits.length === 10 ? `91${callDigits}` : callDigits;
 
-  const getWhatsAppLink = (product, quantity) => {
-    if (!number) return null;
-    const msg = `Hi, I want to place a bulk order:\n\nProduct: ${product.name}${product.sku ? `\nSKU: ${product.sku}` : ''}\nQuantity needed: ${quantity} ${product.unit || 'units'}\n\nPlease share the bulk pricing.`;
-    return `https://wa.me/${number}?text=${encodeURIComponent(msg)}`;
-  };
-
-  const getSimpleWhatsAppLink = (product) => {
-    if (!number) return null;
-    const msg = `Hi, I want a bulk order of ${product.name}${product.sku ? ` (SKU: ${product.sku})` : ''}.\nPlease share bulk pricing.`;
-    return `https://wa.me/${number}?text=${encodeURIComponent(msg)}`;
-  };
-
   // Full-cart order link — used on the cart page so guests can order via
   // WhatsApp without creating an account.
   const getCartWhatsAppLink = (cartItems, totalAmount) => {
     if (!number || !cartItems?.length) return null;
     const lines = cartItems.map(i =>
-      `• ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''} × ${i.quantity} — ₹${(i.price * i.quantity).toLocaleString('en-IN')}`
+      `• ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''} × ${i.quantity} — ₹${lineTotal(i).toLocaleString('en-IN')}`
     );
     const msg = `Hi, I want to order from chardeevari.in:\n\n${lines.join('\n')}\n\nTotal: ₹${Number(totalAmount || 0).toLocaleString('en-IN')}\n\nPlease confirm availability and delivery.`;
     return `https://wa.me/${number}?text=${encodeURIComponent(msg)}`;
   };
 
-  return { number, callNumber, getWhatsAppLink, getSimpleWhatsAppLink, getCartWhatsAppLink };
+  return { number, callNumber, getCartWhatsAppLink };
 };

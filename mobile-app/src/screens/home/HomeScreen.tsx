@@ -56,7 +56,7 @@ import { useTranslation } from 'react-i18next';
 const LOGO = require('../../../assets/logo.png');
 const SORT_OPTIONS: SortOption[] = ['name', 'latest', 'price-low', 'price-high'];
 const MAX_CATEGORY_TILES = 10;
-const BULK_MESSAGE = 'Hi, I want to place a bulk order for construction materials.\nPlease share the pricing and availability.';
+const ORDER_MESSAGE = 'Hi, I want to order building materials from Chardeevari.';
 const CTA_ICONS: Record<Exclude<BannerCtaType, 'none'>, IconName> = {
   products: 'grid-outline',
   category: 'grid-outline',
@@ -78,7 +78,7 @@ const DEFAULT_CTA_KEY: Record<Exclude<BannerCtaType, 'none'>, string> = {
 /**
  * Home tab. Port of client/src/pages/Home.js + Header.js service-area strip:
  * collapsing slate header (LocationChip + logo) with a pinned search bar, hero carousel, trust strip,
- * location notices, category tiles, calculator + bulk-order CTAs, and the merchant-filtered product grid
+ * location notices, category tiles, calculator card, and the merchant-filtered product grid
  * with category chips, sort and price range (bottom sheet), pull-to-refresh and skeletons.
  */
 export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>) {
@@ -97,7 +97,7 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>
     currentCity,
     refreshMerchants,
   } = useLocation();
-  const { number: bulkNumber, callToOrder } = useBulkWhatsApp();
+  const { number: waNumber, callToOrder } = useBulkWhatsApp();
   const { data: settings } = usePublicSettings();
   const { data: banners } = useBanners();
   const { data: categories, isLoading: categoriesLoading } = useCategories();
@@ -140,13 +140,13 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>
     };
   });
 
-  const openBulkChat = useCallback(
+  const openWhatsAppChat = useCallback(
     () =>
       openExternal(
-        bulkNumber ? `https://wa.me/${bulkNumber}?text=${encodeURIComponent(BULK_MESSAGE)}` : null,
+        waNumber ? `https://wa.me/${waNumber}?text=${encodeURIComponent(ORDER_MESSAGE)}` : null,
         t('common:external.whatsappUnavailable'),
       ),
-    [bulkNumber, t],
+    [waNumber, t],
   );
 
   const openProductsTab = useCallback(
@@ -167,14 +167,14 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>
         case 'url':
           return b.ctaValue ? () => openExternal(b.ctaValue!, t('common:external.openFailed')) : undefined;
         case 'whatsapp':
-          return openBulkChat;
+          return openWhatsAppChat;
         case 'calculator':
           return () => navigation.navigate('Calculator');
         default:
           return undefined;
       }
     },
-    [navigation, openBulkChat, openProductsTab, t],
+    [navigation, openWhatsAppChat, openProductsTab, t],
   );
 
   // Admin offers (routes/banners.js) lead; the built-in brand slides follow.
@@ -212,7 +212,7 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>
         title: t('bulkSlide.title'),
         highlight: t('bulkSlide.highlight'),
         body: t('bulkSlide.body'),
-        cta: { label: t('cta.chatWhatsApp'), icon: 'logo-whatsapp', onPress: openBulkChat },
+        cta: { label: t('cta.shopNow'), icon: 'grid-outline', onPress: () => openProductsTab() },
       },
       {
         key: 'calculator',
@@ -224,7 +224,7 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>
         cta: { label: t('cta.openCalculator'), icon: 'calculator-outline', onPress: () => navigation.navigate('Calculator') },
       },
     ],
-    [banners, bannerAction, currentCity, openBulkChat, navigation, t],
+    [banners, bannerAction, currentCity, openProductsTab, navigation, t],
   );
 
   const onRefresh = () =>
@@ -315,7 +315,7 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>
         </View>
       </View>
 
-      <PromoRow onCalculator={() => navigation.navigate('Calculator')} onWhatsApp={openBulkChat} onCall={callToOrder} />
+      <PromoRow onCalculator={() => navigation.navigate('Calculator')} onWhatsApp={openWhatsAppChat} onCall={callToOrder} />
 
       <View style={styles.productsHead}>
         <View style={styles.titleRow}>

@@ -31,6 +31,22 @@ const productSchema = new mongoose.Schema({
   },
   weight: { type: Number, default: 0, min: 0 }, // weight in kg for delivery calculations
   bulkMinQty: { type: Number, default: 10, min: 0 }, // minimum qty to show bulk WhatsApp option (0 = hidden)
+  // 💰 Bulk pricing tiers: flat ₹ off per unit once line qty reaches minQty (highest matching tier wins)
+  bulkTiers: {
+    type: [{
+      minQty: {
+        type: Number, required: true, min: 2,
+        validate: { validator: Number.isInteger, message: 'Bulk tier minQty must be a whole number' }
+      },
+      discountPerUnit: { type: Number, required: true, min: 0 },
+      _id: false
+    }],
+    default: [],
+    validate: {
+      validator: (tiers) => new Set(tiers.map(t => t.minQty)).size === tiers.length,
+      message: 'Bulk tiers must have distinct minimum quantities'
+    }
+  },
 
   // 🌍 City-specific pricing
   cityPricing: [{
@@ -79,6 +95,14 @@ const productSchema = new mongoose.Schema({
 // Indexes
 productSchema.index({ category: 1, enabled: 1 });
 productSchema.index({ name: 'text', description: 'text' });
+
+// Keep bulk tiers sorted by minQty ascending
+productSchema.pre('validate', function (next) {
+  if (this.isModified('bulkTiers') && this.bulkTiers.length > 1) {
+    this.bulkTiers.sort((a, b) => a.minQty - b.minQty);
+  }
+  next();
+});
 
 // 👉 Auto-generate SKU before saving
 productSchema.pre("save", async function (next) {

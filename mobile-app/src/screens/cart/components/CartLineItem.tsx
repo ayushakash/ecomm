@@ -7,6 +7,7 @@ import Animated, { interpolate, useAnimatedStyle, type SharedValue } from 'react
 import { Icon, Image, QuantityStepper, Text } from '../../../components/ui';
 import { colors, layout, radii, spacing } from '../../../theme';
 import type { CartItem } from '../../../types/models';
+import { getBulkTier, lineUnitPrice, nextTier } from '../../../utils/bulkPricing';
 import { formatPrice } from '../../../utils/pricing';
 
 const ACTION_WIDTH = 88;
@@ -33,7 +34,10 @@ export interface CartLineItemProps {
   onOpen(item: CartItem): void;
 }
 
-/** One cart row (web Cart.js line item): image, name, variant chip, unit price, stepper, line total; swipe left to remove. */
+/**
+ * One cart row (web Cart.js line item): image, name, variant chip, unit price, stepper, line total; swipe left to remove.
+ * Prices use the line's bulk tier (flat ₹ off per unit); a nudge offers the next tier.
+ */
 export const CartLineItem = memo(function CartLineItem({ item, onQuantityChange, onRemove, onOpen }: CartLineItemProps) {
   const { t } = useTranslation('cart');
   const remove = useCallback(() => {
@@ -52,6 +56,12 @@ export const CartLineItem = memo(function CartLineItem({ item, onQuantityChange,
     },
     [item.cartKey, onQuantityChange, remove],
   );
+
+  const tier = getBulkTier(item.bulkTiers, item.quantity);
+  const unitPrice = lineUnitPrice(item);
+  const next = nextTier(item.bulkTiers, item.quantity);
+  // Don't nudge past known stock (stock 0 = unknown on older carts).
+  const upcoming = next && (item.stock <= 0 || next.minQty <= item.stock) ? next : null;
 
   return (
     <ReanimatedSwipeable
@@ -83,9 +93,28 @@ export const CartLineItem = memo(function CartLineItem({ item, onQuantityChange,
                   </Text>
                 </View>
               )}
-              <Text variant="caption" color="textSecondary" style={styles.unitPrice}>
-                {formatPrice(item.price)} / {item.unit}
-              </Text>
+              {tier ? (
+                <View style={styles.unitPriceRow}>
+                  <Text variant="caption" color="textMuted" strike>
+                    {formatPrice(item.price)}
+                  </Text>
+                  <Text variant="caption" weight="bold" color="successDark">
+                    {formatPrice(unitPrice)} / {item.unit}
+                  </Text>
+                </View>
+              ) : (
+                <Text variant="caption" color="textSecondary" style={styles.unitPrice}>
+                  {formatPrice(item.price)} / {item.unit}
+                </Text>
+              )}
+              {!!tier && (
+                <View style={styles.bulkTag}>
+                  <Icon name="pricetags" size={11} color="successDark" />
+                  <Text variant="micro" weight="bold" color="successDark">
+                    {t('lineItem.bulkApplied', { off: formatPrice(tier.discountPerUnit), unit: item.unit })}
+                  </Text>
+                </View>
+              )}
             </View>
             <Pressable
               onPress={remove}
@@ -99,11 +128,29 @@ export const CartLineItem = memo(function CartLineItem({ item, onQuantityChange,
           </View>
 
           <View style={styles.footer}>
-            <QuantityStepper value={item.quantity} onChange={changeQty} size="sm" tone="outline" />
+            <QuantityStepper value={item.quantity} onChange={changeQty} size="sm" tone="outline" boxed />
             <Text variant="price" color="primary">
-              {formatPrice(item.price * item.quantity)}
+              {formatPrice(unitPrice * item.quantity)}
             </Text>
           </View>
+          {!!upcoming && (
+            <Pressable
+              onPress={() => changeQty(upcoming.minQty)}
+              accessibilityRole="button"
+              hitSlop={4}
+              style={({ pressed }) => [styles.nudge, pressed && styles.nudgePressed]}
+            >
+              <Icon name="trending-down" size={14} color="successDark" />
+              <Text variant="caption" weight="bold" color="successDark" style={styles.flex}>
+                {t('lineItem.nudge', {
+                  count: upcoming.minQty - item.quantity,
+                  price: formatPrice(Math.max(0, item.price - upcoming.discountPerUnit)),
+                  unit: item.unit,
+                })}
+              </Text>
+              <Icon name="add-circle" size={16} color="successDark" />
+            </Pressable>
+          )}
         </View>
       </View>
     </ReanimatedSwipeable>
@@ -131,6 +178,31 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primarySoft,
   },
   unitPrice: { marginTop: spacing.xxs },
+  unitPriceRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.xxs },
+  bulkTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 3,
+    marginTop: spacing.xxs,
+    paddingHorizontal: spacing.sm - 2,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    backgroundColor: colors.successSoft,
+  },
+  nudge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: 36,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.sm,
+    backgroundColor: colors.successSoft,
+    borderWidth: 1,
+    borderColor: colors.success,
+    borderStyle: 'dashed',
+  },
+  nudgePressed: { opacity: 0.8 },
   trash: { width: 32, height: 32, borderRadius: radii.sm, alignItems: 'center', justifyContent: 'center' },
   trashPressed: { backgroundColor: colors.dangerSoft },
   footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

@@ -12,7 +12,8 @@
     "tempo load": "tempo load",
     "auto load": "auto load",
     "kg": "kg",
-    "ton": "ton"
+    "ton": "ton",
+    "sq-ft": "sq ft"
   },
   "area": {
     "title": "Delivery area, timing & payment",

@@ -12,6 +12,7 @@ import LocationConfirmation from '../../components/location/LocationConfirmation
 import AddressFormModal from '../../components/modals/AddressFormModal';
 import analytics from '../../services/analytics';
 import { isWithinDeliveryHours, getDeliveryWindowMessage, DELIVERY_WINDOW_LABEL } from '../../utils/deliveryHours';
+import { bulkUnitPrice, lineTotal } from '../../utils/bulkPricing';
 import {
   MapPinIcon,
   PlusIcon,
@@ -110,12 +111,12 @@ const Checkout = () => {
   // Track begin checkout when page loads with cart items
   useEffect(() => {
     if (cart && cart.length > 0) {
-      const subtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+      const subtotal = cart.reduce((sum, item) => sum + lineTotal(item), 0);
       analytics.trackBeginCheckout(cart, subtotal);
     }
   }, []); // Only track once when component mounts
 
-  const subtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+  const subtotal = cart.reduce((sum, item) => sum + lineTotal(item), 0);
 
   // Use dynamic pricing from backend (no fallback to avoid incorrect calculations)
   const finalPricing = pricingData || {
@@ -360,12 +361,12 @@ const Checkout = () => {
       items: cart.map(item => ({
         productId: item._id,
         productName: item.name,
-        unitPrice: item.price,
+        unitPrice: bulkUnitPrice(item, item.price, item.quantity),
         quantity: item.quantity,
         unit: item.unit,
         sku: item.sku,
         variantLabel: item.variantLabel || null,
-        totalPrice: item.price * item.quantity
+        totalPrice: lineTotal(item)
       })),
       subtotal: finalPricing.subtotal,
       tax: finalPricing.tax,
@@ -717,11 +718,11 @@ const Checkout = () => {
                       )}
                     </h3>
                     <p className="text-sm text-gray-600">
-                      {item.quantity} x ₹{item.price.toLocaleString()} <span className="text-xs text-gray-500">{t('summary.perUnit', { unit: item.unit })}</span>
+                      {item.quantity} x ₹{bulkUnitPrice(item, item.price, item.quantity).toLocaleString()} <span className="text-xs text-gray-500">{t('summary.perUnit', { unit: item.unit })}</span>
                     </p>
                   </div>
                   <span className="font-black text-lg text-primary-700">
-                    ₹{(item.price * item.quantity).toLocaleString()}
+                    ₹{lineTotal(item).toLocaleString()}
                   </span>
                 </div>
               </div>
@@ -1003,13 +1004,14 @@ const Checkout = () => {
                   </thead>
                   <tbody>
                     {cart.map((item, index) => {
-                      const itemTotal = item.price * item.quantity;
+                      const unitPrice = bulkUnitPrice(item, item.price, item.quantity);
+                      const itemTotal = unitPrice * item.quantity;
                       const gstRate = item.gstRate || 18;
 
                       // Extract base price and GST from total (treating price as GST-inclusive)
                       const rate = gstRate / 100;
-                      const basePrice = item.price / (1 + rate);
-                      const gstAmount = item.price - basePrice;
+                      const basePrice = unitPrice / (1 + rate);
+                      const gstAmount = unitPrice - basePrice;
 
                       return (
                         <tr key={item.cartKey} className="border-b border-gray-200">
@@ -1026,7 +1028,7 @@ const Checkout = () => {
                           <td className="p-3 text-sm text-gray-600 text-right">-</td>
                           <td className="p-3 text-sm text-gray-600 text-right">{item.quantity} {item.unit}</td>
                           <td className="p-3 text-sm text-gray-600 text-right">
-                            <div>₹{item.price.toFixed(2)}</div>
+                            <div>₹{unitPrice.toFixed(2)}</div>
                             <div className="text-xs text-gray-500">{t('sample.base')}: ₹{basePrice.toFixed(2)}</div>
                           </td>
                           <td className="p-3 text-sm text-gray-600 text-right">

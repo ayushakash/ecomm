@@ -3,6 +3,7 @@ import { toast } from 'react-hot-toast';
 import { abandonedCartAPI, productAPI } from '../services/api';
 import analytics from '../services/analytics';
 import { priceUnit } from '../utils/rates';
+import { lineTotal } from '../utils/bulkPricing';
 
 const CartContext = createContext();
 
@@ -66,7 +67,9 @@ export const CartProvider = ({ children }) => {
 
   // Saved carts can outlive products (deleted/disabled in admin). Such items make
   // cart totals and checkout fail with "Product … not found", so drop them once on
-  // load. A 404 from the product endpoint is silent (no global toast).
+  // load. A 404 from the product endpoint is silent (no global toast). The same
+  // fetch refreshes each item's bulk tiers (carts saved before tiers existed or
+  // changed since).
   const validatedRef = useRef(false);
   useEffect(() => {
     if (!isInitialized || validatedRef.current || cart.length === 0) return;
@@ -74,9 +77,15 @@ export const CartProvider = ({ children }) => {
     const ids = [...new Set(cart.map(item => item._id))];
     Promise.all(ids.map(id =>
       productAPI.getById(id)
-        .then(p => ({ id, ok: p && p.enabled !== false }))
+        .then(p => ({ id, ok: p && p.enabled !== false, bulkTiers: p?.bulkTiers || [] }))
         .catch(err => ({ id, ok: err?.response?.status !== 404 }))
     )).then(results => {
+      const tiersById = new Map(results.filter(r => r.bulkTiers).map(r => [r.id, r.bulkTiers]));
+      if (tiersById.size) {
+        setCart(prev => prev.map(item =>
+          tiersById.has(item._id) ? { ...item, bulkTiers: tiersById.get(item._id) } : item
+        ));
+      }
       const gone = new Set(results.filter(r => !r.ok).map(r => r.id));
       if (!gone.size) return;
       const removed = cart.filter(item => gone.has(item._id));
@@ -121,7 +130,7 @@ export const CartProvider = ({ children }) => {
       if (existingItem) {
         return prevCart.map(item =>
           item.cartKey === cartKey
-            ? { ...item, quantity: item.quantity + quantity }
+            ? { ...item, quantity: item.quantity + quantity, bulkTiers: product.bulkTiers || [] }
             : item
         );
       }
@@ -140,6 +149,7 @@ export const CartProvider = ({ children }) => {
         weight: product.weight || 0,
         gstRate: product.gstRate,
         gstType: product.gstType,
+        bulkTiers: product.bulkTiers || [],
       }];
     });
 
@@ -172,8 +182,10 @@ export const CartProvider = ({ children }) => {
     setCartCity(null);
   };
 
+  // Client-side estimate (base/variant price less bulk tier); the cart page shows
+  // the server's calculate-cart-totals numbers when available.
   const getCartTotal = () =>
-    cart.reduce((total, item) => total + item.price * item.quantity, 0);
+    cart.reduce((total, item) => total + lineTotal(item), 0);
 
   const getCartCount = () => cart.length;
 
@@ -215,9 +227,11 @@ export const CartProvider = ({ children }) => {
             if (freshVariant) freshPrice = freshVariant.price;
           }
 
-          if (freshPrice !== item.price) {
-            updatedCount++;
-            return { ...item, price: freshPrice };
+          const freshTiers = freshProduct.bulkTiers || [];
+          const tiersChanged = JSON.stringify(freshTiers) !== JSON.stringify(item.bulkTiers || []);
+          if (freshPrice !== item.price || tiersChanged) {
+            if (freshPrice !== item.price) updatedCount++;
+            return { ...item, price: freshPrice, bulkTiers: freshTiers };
           }
           return item;
         })

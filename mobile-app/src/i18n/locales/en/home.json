@@ -14,9 +14,9 @@
   },
   "bulkSlide": {
     "badge": "BUILDERS & CONTRACTORS",
-    "title": "Bulk orders at",
-    "highlight": "best rates",
-    "body": "Share your site requirement on WhatsApp and get bulk pricing and delivery slots fast."
+    "title": "Buy more,",
+    "highlight": "pay less",
+    "body": "Bulk rates are right in the app — every product shows its bulk rate, and the lower rate applies automatically in your cart."
   },
   "calcSlide": {
     "badge": "FREE TOOL",
@@ -60,8 +60,8 @@
     "calcA11y": "Open material calculator",
     "calcTitle": "Material calculator",
     "calcBody": "Estimate cement, sand, bricks & steel for your project — then add it all to cart.",
-    "bulkTitle": "Bulk order? Get best rates",
-    "bulkBody": "Site-wise pricing for builders & contractors",
+    "orderTitle": "Order on WhatsApp or call",
+    "orderBody": "Send your material list or call us — delivery to your site in about 60 minutes.",
     "callToOrder": "Call to order"
   },
   "selectBanner": {
