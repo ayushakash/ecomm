@@ -13,7 +13,7 @@ import { PageSpinner } from '../../components/ui/Spinner';
 import { useBulkWhatsApp } from '../../hooks/useBulkWhatsApp';
 import { effectivePrice, formatINR, priceUnit, priceText } from '../../utils/rates';
 import { IMAGE_SIZES, productImageProps } from '../../utils/productImage';
-import { bulkUnitPrice, displayTiers, getBulkTier, nextTier } from '../../utils/bulkPricing';
+import { bulkUnitPrice, displayTiers, getBulkTier, nextTier, tierUnitPrice } from '../../utils/bulkPricing';
 import { useTranslation } from 'react-i18next';
 
 /** "L 20 × W 25 × H 5" from the stored dimensions (values only; no unit is stored). */
@@ -39,7 +39,7 @@ const ProductDetail = () => {
   const { t } = useTranslation('products');
   const { t: tl } = useTranslation('landing');
   const { id } = useParams();
-  const { addToCart, getCartItem } = useCart();
+  const { addToCart, getCartItem, cart } = useCart();
   const navigate = useNavigate();
   const [quantity, setQuantity] = useState(1);
   // Raw text while the quantity box is being typed in (null = show `quantity`)
@@ -167,12 +167,20 @@ const ProductDetail = () => {
   const canBuy = activeStock > 0 && (!hasVariants || selectedVariant);
   const tierBasePrice = hasVariants && !selectedVariant ? (effectivePrice(product) ?? 0) : (activePrice ?? 0);
   const tierUnit = priceUnit(product, selectedVariant) || '';
-  const tiers = displayTiers(product);
-  const appliedTier = canBuy ? getBulkTier(product, quantity) : null;
-  const unitNow = bulkUnitPrice(product, tierBasePrice, quantity);
+  // Size whose rates are shown: the selected one, else the cheapest
+  const tierLabel = hasVariants
+    ? (selectedVariant?.label ?? product.variants.find((v) => v.price === tierBasePrice)?.label)
+    : undefined;
+  const tierPriceFor = (tier) => tierUnitPrice(product, tier, tierBasePrice, tierLabel);
+  // Tiers count every size of the product together: what's already in the cart plus this add
+  const inCartQty = cart.reduce((n, item) => (item._id === product._id ? n + item.quantity : n), 0);
+  const groupQty = inCartQty + quantity;
+  const tiers = displayTiers(product).filter((tier) => tierPriceFor(tier) < tierBasePrice);
+  const appliedTier = canBuy ? getBulkTier(product, groupQty) : null;
+  const unitNow = bulkUnitPrice(product, tierBasePrice, groupQty, tierLabel);
   const qtyTotal = unitNow * quantity;
   const saved = (tierBasePrice - unitNow) * quantity;
-  const upcoming = canBuy ? nextTier(product, quantity) : null;
+  const upcoming = canBuy ? nextTier(product, groupQty, tierBasePrice, tierLabel) : null;
 
   return (
     <div className="bg-gray-50">
@@ -397,8 +405,8 @@ const ProductDetail = () => {
                       <li key={tier.minQty}>
                         <button
                           type="button"
-                          onClick={() => { setQtyText(null); setQuantity(tier.minQty); }}
-                          disabled={!canBuy || tier.minQty > activeStock}
+                          onClick={() => { setQtyText(null); setQuantity(Math.max(1, tier.minQty - inCartQty)); }}
+                          disabled={!canBuy || tier.minQty - inCartQty > activeStock}
                           className={`w-full flex flex-wrap items-center justify-between gap-2 px-2 py-2 rounded-lg text-left text-sm transition-colors disabled:cursor-default ${
                             isApplied ? 'bg-amber-200 ring-2 ring-amber-500' : 'bg-white/70 hover:bg-amber-100'
                           }`}
@@ -406,10 +414,10 @@ const ProductDetail = () => {
                           <span className="font-bold text-gray-900">{t('detail.bulk.row', { qty: tier.minQty, unit: tierUnit })}</span>
                           <span className="flex items-center gap-2">
                             <span className="font-extrabold text-gray-900">
-                              {t('detail.bulk.price', { price: formatINR(Math.max(0, tierBasePrice - tier.discountPerUnit)), unit: tierUnit })}
+                              {t('detail.bulk.price', { price: formatINR(tierPriceFor(tier)), unit: tierUnit })}
                             </span>
                             <span className="text-xs font-bold text-green-700 bg-green-100 px-1.5 py-0.5 rounded-full">
-                              {t('detail.bulk.off', { off: tier.discountPerUnit.toLocaleString('en-IN') })}
+                              {t('detail.bulk.off', { off: (tierBasePrice - tierPriceFor(tier)).toLocaleString('en-IN') })}
                             </span>
                             {isApplied && (
                               <span className="text-xs font-bold text-white bg-amber-600 px-1.5 py-0.5 rounded-full">{t('detail.bulk.applied')}</span>
@@ -420,6 +428,9 @@ const ProductDetail = () => {
                     );
                   })}
                 </ul>
+                {hasVariants && (
+                  <p className="mt-2 text-xs font-semibold text-amber-900">{t('detail.bulk.sizesCombined')}</p>
+                )}
               </section>
             )}
 
@@ -562,11 +573,11 @@ const ProductDetail = () => {
                     {saved > 0 && (
                       <p className="font-bold text-green-700">{t('detail.youSave', { amount: formatINR(saved) })}</p>
                     )}
-                    {upcoming && upcoming.minQty <= activeStock && (
+                    {upcoming && upcoming.minQty - inCartQty <= activeStock && (
                       <p className="font-semibold text-amber-800">
                         {t('detail.bulk.next', {
-                          count: upcoming.minQty - quantity,
-                          price: formatINR(Math.max(0, tierBasePrice - upcoming.discountPerUnit)),
+                          count: upcoming.minQty - groupQty,
+                          price: formatINR(tierPriceFor(upcoming)),
                           unit: tierUnit
                         })}
                       </p>

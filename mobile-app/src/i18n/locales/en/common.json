@@ -117,7 +117,11 @@
       "kg": "kg",
       "cubic-meter": "cubic meter",
       "sq-ft": "sq ft"
-    }
+    },
+    "bulkRibbonPercent": "Bulk rate ↓ {{percent}}%",
+    "bulkRibbonPlain": "Bulk rate ↓",
+    "tierOffPercent": "{{percent}}% off",
+    "tierFrom": "from ₹{{price}}"
   },
   "quantity": {
     "label": "Quantity",

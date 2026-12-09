@@ -21,7 +21,7 @@ export const buildCartOrderLink = (number: string, cartItems: CartItem[], totalA
   if (!number || !cartItems.length) return null;
   const lines = cartItems.map(
     (i) =>
-      `• ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''} × ${i.quantity} — ₹${lineTotal(i).toLocaleString('en-IN')}`,
+      `• ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''} × ${i.quantity} — ₹${lineTotal(i, cartItems).toLocaleString('en-IN')}`,
   );
   return waLink(
     number,

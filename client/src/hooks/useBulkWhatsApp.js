@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { settingsAPI } from '../services/api';
-import { lineTotal } from '../utils/bulkPricing';
+import { groupQuantities, lineTotal } from '../utils/bulkPricing';
 
 export const useBulkWhatsApp = () => {
   const { data } = useQuery({
@@ -26,8 +26,9 @@ export const useBulkWhatsApp = () => {
   // WhatsApp without creating an account.
   const getCartWhatsAppLink = (cartItems, totalAmount) => {
     if (!number || !cartItems?.length) return null;
+    const groups = groupQuantities(cartItems);
     const lines = cartItems.map(i =>
-      `• ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''} × ${i.quantity} — ₹${lineTotal(i).toLocaleString('en-IN')}`
+      `• ${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''} × ${i.quantity} — ₹${lineTotal(i, groups.get(i._id)).toLocaleString('en-IN')}`
     );
     const msg = `Hi, I want to order from chardeevari.in:\n\n${lines.join('\n')}\n\nTotal: ₹${Number(totalAmount || 0).toLocaleString('en-IN')}\n\nPlease confirm availability and delivery.`;
     return `https://wa.me/${number}?text=${encodeURIComponent(msg)}`;

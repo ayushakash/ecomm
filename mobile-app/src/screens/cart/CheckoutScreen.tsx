@@ -108,7 +108,7 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
     },
   });
 
-  const localSubtotal = cart.reduce((sum, item) => sum + lineTotal(item), 0);
+  const localSubtotal = cart.reduce((sum, item) => sum + lineTotal(item, cart), 0);
   const cityMismatch =
     !!cartCity && !!selectedAddress?.city && cartCity.toLowerCase() !== selectedAddress.city.toLowerCase();
   // Banner variant (web): only meaningful once merchants are known for the address.
@@ -186,12 +186,12 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
       items: cart.map((item) => ({
         productId: item._id,
         productName: item.name,
-        unitPrice: lineUnitPrice(item),
+        unitPrice: lineUnitPrice(item, cart),
         quantity: item.quantity,
         unit: item.unit,
         sku: item.sku,
         variantLabel: item.variantLabel || null,
-        totalPrice: lineTotal(item),
+        totalPrice: lineTotal(item, cart),
       })),
       subtotal: totals.subtotal,
       tax: totals.tax,
@@ -381,11 +381,11 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
                     </Text>
                   )}
                   <Text variant="caption" color="textSecondary">
-                    {t('summary.itemLine', { quantity: item.quantity, price: formatPrice(lineUnitPrice(item)), unit: item.unit })}
+                    {t('summary.itemLine', { quantity: item.quantity, price: formatPrice(lineUnitPrice(item, cart)), unit: item.unit })}
                   </Text>
                 </View>
                 <Text variant="title" color="primary">
-                  {formatPrice(lineTotal(item))}
+                  {formatPrice(lineTotal(item, cart))}
                 </Text>
               </View>
             ))}

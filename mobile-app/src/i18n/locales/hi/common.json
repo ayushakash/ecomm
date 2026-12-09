@@ -117,7 +117,11 @@
       "kg": "किलो",
       "cubic-meter": "घन मीटर",
       "sq-ft": "वर्ग फुट"
-    }
+    },
+    "bulkRibbonPercent": "थोक रेट ↓ {{percent}}%",
+    "bulkRibbonPlain": "थोक रेट ↓",
+    "tierOffPercent": "{{percent}}% कम",
+    "tierFrom": "₹{{price}} से"
   },
   "quantity": {
     "label": "मात्रा",

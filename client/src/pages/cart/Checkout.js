@@ -12,7 +12,7 @@ import LocationConfirmation from '../../components/location/LocationConfirmation
 import AddressFormModal from '../../components/modals/AddressFormModal';
 import analytics from '../../services/analytics';
 import { isWithinDeliveryHours, getDeliveryWindowMessage, DELIVERY_WINDOW_LABEL } from '../../utils/deliveryHours';
-import { bulkUnitPrice, lineTotal } from '../../utils/bulkPricing';
+import { bulkUnitPrice, groupQuantities, lineTotal } from '../../utils/bulkPricing';
 import {
   MapPinIcon,
   PlusIcon,
@@ -34,6 +34,8 @@ const Checkout = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { cart, clearCart, cartCity } = useCart();
+  // Bulk tiers count all sizes of a product together
+  const groupQty = groupQuantities(cart);
   const { user, setUser, sendLinkPhoneOTP, linkPhone } = useAuth();
   const { selectedAddress: contextSelectedAddress, merchantIds, setSelectedAddress: setContextAddress } = useLocation();
   
@@ -111,12 +113,12 @@ const Checkout = () => {
   // Track begin checkout when page loads with cart items
   useEffect(() => {
     if (cart && cart.length > 0) {
-      const subtotal = cart.reduce((sum, item) => sum + lineTotal(item), 0);
+      const subtotal = cart.reduce((sum, item) => sum + lineTotal(item, groupQty.get(item._id)), 0);
       analytics.trackBeginCheckout(cart, subtotal);
     }
   }, []); // Only track once when component mounts
 
-  const subtotal = cart.reduce((sum, item) => sum + lineTotal(item), 0);
+  const subtotal = cart.reduce((sum, item) => sum + lineTotal(item, groupQty.get(item._id)), 0);
 
   // Use dynamic pricing from backend (no fallback to avoid incorrect calculations)
   const finalPricing = pricingData || {
@@ -361,12 +363,12 @@ const Checkout = () => {
       items: cart.map(item => ({
         productId: item._id,
         productName: item.name,
-        unitPrice: bulkUnitPrice(item, item.price, item.quantity),
+        unitPrice: bulkUnitPrice(item, item.price, groupQty.get(item._id), item.variantLabel),
         quantity: item.quantity,
         unit: item.unit,
         sku: item.sku,
         variantLabel: item.variantLabel || null,
-        totalPrice: lineTotal(item)
+        totalPrice: lineTotal(item, groupQty.get(item._id))
       })),
       subtotal: finalPricing.subtotal,
       tax: finalPricing.tax,
@@ -718,11 +720,11 @@ const Checkout = () => {
                       )}
                     </h3>
                     <p className="text-sm text-gray-600">
-                      {item.quantity} x ₹{bulkUnitPrice(item, item.price, item.quantity).toLocaleString()} <span className="text-xs text-gray-500">{t('summary.perUnit', { unit: item.unit })}</span>
+                      {item.quantity} x ₹{bulkUnitPrice(item, item.price, groupQty.get(item._id), item.variantLabel).toLocaleString()} <span className="text-xs text-gray-500">{t('summary.perUnit', { unit: item.unit })}</span>
                     </p>
                   </div>
                   <span className="font-black text-lg text-primary-700">
-                    ₹{lineTotal(item).toLocaleString()}
+                    ₹{lineTotal(item, groupQty.get(item._id)).toLocaleString()}
                   </span>
                 </div>
               </div>
@@ -1004,7 +1006,7 @@ const Checkout = () => {
                   </thead>
                   <tbody>
                     {cart.map((item, index) => {
-                      const unitPrice = bulkUnitPrice(item, item.price, item.quantity);
+                      const unitPrice = bulkUnitPrice(item, item.price, groupQty.get(item._id), item.variantLabel);
                       const itemTotal = unitPrice * item.quantity;
                       const gstRate = item.gstRate || 18;
 

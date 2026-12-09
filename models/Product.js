@@ -30,14 +30,27 @@ const productSchema = new mongoose.Schema({
     default: "piece"
   },
   weight: { type: Number, default: 0, min: 0 }, // weight in kg for delivery calculations
-  // 💰 Bulk pricing tiers: flat ₹ off per unit once line qty reaches minQty (highest matching tier wins)
+  // 💰 Bulk pricing: once the combined cart qty of this product (all sizes) reaches a tier's minQty,
+  // the highest matching tier applies. bulkMode picks how a tier prices each unit:
+  //   flat → ₹ discountPerUnit off · percent → discountPercent % off · perSize → variantPrices[label].price
+  bulkMode: { type: String, enum: ['flat', 'percent', 'perSize'], default: 'flat' },
   bulkTiers: {
     type: [{
       minQty: {
         type: Number, required: true, min: 2,
         validate: { validator: Number.isInteger, message: 'Bulk tier minQty must be a whole number' }
       },
-      discountPerUnit: { type: Number, required: true, min: 0 },
+      discountPerUnit: { type: Number, min: 0 },
+      discountPercent: { type: Number, min: [0, 'Bulk tier % off must be 0–90'], max: [90, 'Bulk tier % off must be 0–90'] },
+      // perSize: bulk unit price per variant label (same GST basis as variants[].price); missing label → no discount
+      variantPrices: {
+        type: [{
+          label: { type: String, required: true, trim: true },
+          price: { type: Number, required: true, min: 0 },
+          _id: false
+        }],
+        default: undefined
+      },
       _id: false
     }],
     default: [],
@@ -95,10 +108,32 @@ const productSchema = new mongoose.Schema({
 productSchema.index({ category: 1, enabled: 1 });
 productSchema.index({ name: 'text', description: 'text' });
 
-// Keep bulk tiers sorted by minQty ascending
+// Keep bulk tiers sorted by minQty ascending; check each tier carries the value its mode needs
 productSchema.pre('validate', function (next) {
   if (this.isModified('bulkTiers') && this.bulkTiers.length > 1) {
     this.bulkTiers.sort((a, b) => a.minQty - b.minQty);
+  }
+  const mode = this.bulkMode || 'flat';
+  const labels = new Set((this.variants || []).map(v => v.label));
+  if (mode === 'perSize' && labels.size === 0) {
+    this.invalidate('bulkMode', 'Price per size needs a product with sizes (variants)');
+  }
+  for (const tier of this.bulkTiers || []) {
+    if (mode === 'flat' && !(tier.discountPerUnit >= 0)) {
+      this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: ₹ off per unit is required`);
+    } else if (mode === 'percent' && !(tier.discountPercent >= 0)) {
+      this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: % off is required`);
+    } else if (mode === 'perSize' && labels.size) {
+      const seen = new Set();
+      for (const vp of tier.variantPrices || []) {
+        if (!labels.has(vp.label)) {
+          this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: "${vp.label}" is not a size of this product`);
+        } else if (seen.has(vp.label)) {
+          this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: "${vp.label}" is listed twice`);
+        }
+        seen.add(vp.label);
+      }
+    }
   }
   next();
 });

@@ -94,7 +94,11 @@
     "saving": "{{amount}} saved",
     "nextTier": "{{count}} more → {{price}}/{{unit}}",
     "addChip": "Add {{count}}",
-    "editQty": "Edit quantity"
+    "editQty": "Edit quantity",
+    "bulkRibbonPercent": "Bulk rate ↓ {{percent}}%",
+    "bulkRibbonPlain": "Bulk rate ↓",
+    "tierOffPercent": "{{percent}}% off",
+    "tierFrom": "from {{price}}"
   },
   "categoryCard": {
     "productCount_one": "{{count}} product",

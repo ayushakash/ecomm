@@ -184,7 +184,10 @@
       "row": "{{qty}}+ {{unit}}: {{price}}/{{unit}}",
       "off": "{{amount}} कम",
       "applied": "लागू",
-      "nudge": "{{count}} और जोड़ें, {{price}}/{{unit}} पाएं"
+      "nudge": "{{count}} और जोड़ें, {{price}}/{{unit}} पाएं",
+      "offPercent": "{{percent}}% कम",
+      "from": "{{price}} से",
+      "allSizes": "सभी साइज़ मिलाकर गिने जाते हैं"
     }
   }
 }

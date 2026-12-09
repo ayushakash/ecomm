@@ -26,7 +26,7 @@ import type { RootStackScreenProps } from '../../navigation/types';
 import { getErrorMessage } from '../../services/api';
 import { colors, fonts, radii, SCREEN_PADDING, shadows, spacing } from '../../theme';
 import type { Product, ProductVariant } from '../../types/models';
-import { bulkUnitPrice, getBulkTier, nextTier, sortedTiers } from '../../utils/bulkPricing';
+import { getBulkTier, groupQuantity, lowestTierPrice, nextTier, sortedTiers, tierUnitPrice } from '../../utils/bulkPricing';
 import { formatPrice } from '../../utils/pricing';
 import { toast } from '../../utils/toast';
 import { openExternal } from '../../utils/whatsapp';
@@ -49,7 +49,7 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
   // A failed fetch (404 "Product not available" for the user's merchants) wins over the list snapshot.
   const product = data ?? (error ? undefined : snapshot);
 
-  const { getCartItem, cartCount } = useCart();
+  const { cart, getCartItem, cartCount } = useCart();
   const { currentCity } = useLocation();
   const addToCart = useAddToCart();
   const { number: waNumber, callToOrder } = useBulkWhatsApp();
@@ -164,14 +164,22 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
   const images = product.images ?? [];
   const unit = product.unit ?? '';
 
-  // Bulk tiers apply to the line's total quantity once added (existing cart qty + this selection).
-  const tiers = sortedTiers(product.bulkTiers);
+  // Bulk tiers apply to the product's combined quantity once added (all sizes already in cart + this selection).
+  const bulkMode = product.bulkMode ?? 'flat';
+  const tiers = sortedTiers(product.bulkTiers, bulkMode);
   const unitPrice = activePrice ?? 0;
-  const cartQty = cartItem?.quantity ?? 0;
+  const sizeLabel = selectedVariant?.label ?? null;
+  const cartQty = groupQuantity(cart, product._id);
   const lineQty = quantity + cartQty;
-  const activeTier = needsSize ? null : getBulkTier(tiers, lineQty);
-  const upcomingTier = needsSize ? null : nextTier(tiers, lineQty);
-  const effectiveUnitPrice = bulkUnitPrice(unitPrice, tiers, lineQty);
+  const activeTier = needsSize ? null : getBulkTier(tiers, lineQty, bulkMode);
+  const upcomingTier = needsSize ? null : nextTier(tiers, lineQty, bulkMode);
+  const effectiveUnitPrice = tierUnitPrice(unitPrice, activeTier, bulkMode, sizeLabel);
+  /** Discount text for a tier before a size is chosen. */
+  const tierOffText = (tier: (typeof tiers)[number]): string => {
+    if (bulkMode === 'percent') return t('detail.bulkRates.offPercent', { percent: tier.discountPercent ?? 0 });
+    if (bulkMode === 'perSize') return t('detail.bulkRates.from', { price: formatPrice(lowestTierPrice(tier) ?? 0) });
+    return t('detail.bulkRates.off', { amount: formatPrice(tier.discountPerUnit ?? 0) });
+  };
   const savings = (unitPrice - effectiveUnitPrice) * quantity;
   /** Quantity to select so the line reaches `minQty`, or null when stock can't cover it. */
   const qtyForTier = (minQty: number): number | null => {
@@ -317,7 +325,7 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
                     <Text variant="label" weight="bold" color="successDark" style={styles.flex}>
                       {t('detail.bulkRates.nudge', {
                         count: upcomingTier.minQty - lineQty,
-                        price: formatPrice(Math.max(0, unitPrice - upcomingTier.discountPerUnit)),
+                        price: formatPrice(tierUnitPrice(unitPrice, upcomingTier, bulkMode, sizeLabel)),
                         unit,
                       })}
                     </Text>
@@ -350,17 +358,24 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
                   <Text variant="caption" color="textSecondary">
                     {t('detail.bulkRates.subtitle', { unit })}
                   </Text>
+                  {hasVariants && (
+                    <Text variant="caption" color="textSecondary">
+                      {t('detail.bulkRates.allSizes')}
+                    </Text>
+                  )}
                 </View>
               </View>
               {tiers.map((tier) => {
                 const isActive = activeTier?.minQty === tier.minQty;
                 const target = needsSize ? null : qtyForTier(tier.minQty);
+                const tierPrice = tierUnitPrice(unitPrice, tier, bulkMode, sizeLabel);
+                const offText = needsSize ? tierOffText(tier) : unitPrice > tierPrice ? t('detail.bulkRates.off', { amount: formatPrice(unitPrice - tierPrice) }) : '';
                 const label = needsSize
                   ? `${tier.minQty}+ ${unit}`
                   : t('detail.bulkRates.row', {
                       qty: tier.minQty,
                       unit,
-                      price: formatPrice(Math.max(0, unitPrice - tier.discountPerUnit)),
+                      price: formatPrice(tierPrice),
                     });
                 return (
                   <Pressable
@@ -378,7 +393,7 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
                       <Badge label={t('detail.bulkRates.applied')} tone="success" solid icon="checkmark-circle" size="md" />
                     ) : (
                       <Text variant="label" weight="bold" color="successDark">
-                        {t('detail.bulkRates.off', { amount: formatPrice(tier.discountPerUnit) })}
+                        {offText}
                       </Text>
                     )}
                   </Pressable>

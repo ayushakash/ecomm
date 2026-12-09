@@ -88,7 +88,7 @@ export function InvoicePreviewSheet({ visible, onClose, cart, totals, address, f
           {cart.map((item, index) => {
             const gstRate = item.gstRate || 18;
             // Price is treated as GST-inclusive (web sample invoice).
-            const unitPrice = lineUnitPrice(item);
+            const unitPrice = lineUnitPrice(item, cart);
             const basePrice = unitPrice / (1 + gstRate / 100);
             const gstAmount = unitPrice - basePrice;
             return (

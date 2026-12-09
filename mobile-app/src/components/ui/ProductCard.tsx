@@ -6,7 +6,7 @@ import { useAddToCart } from '../../hooks/useAddToCart';
 import type { RootNavigation } from '../../navigation/types';
 import { colors, radii, shadows, spacing } from '../../theme';
 import type { Product } from '../../types/models';
-import { bestTier, bulkUnitPrice, getBulkTier, nextTier, sortedTiers } from '../../utils/bulkPricing';
+import { bestTier, getBulkTier, lowestTierPrice, nextTier, sortedTiers, tierUnitPrice } from '../../utils/bulkPricing';
 import { getDiscountPercent, getStartingPrice } from '../../utils/pricing';
 import { Badge } from './Badge';
 import { Button } from './Button';
@@ -49,15 +49,31 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
   const cartItem = hasVariants ? undefined : getCartItem(product._id);
   const price = getStartingPrice(product);
   const discount = hasVariants ? 0 : getDiscountPercent(product.price, product.mrp);
-  const tiers = sortedTiers(product.bulkTiers);
+  const mode = product.bulkMode ?? 'flat';
+  const tiers = sortedTiers(product.bulkTiers, mode);
   const hasTiers = tiers.length > 0;
-  const tier = bestTier(tiers);
+  const tier = bestTier(tiers, mode);
   const qty = cartItem?.quantity ?? 0;
   const unitWord = product.unit ? t(`product.units.${product.unit}`, { defaultValue: product.unit }) : '';
   const shownTiers = tiers.slice(-3);
-  const appliedTier = hasVariants ? null : getBulkTier(tiers, qty);
-  const upcoming = nextTier(tiers, qty);
+  const appliedTier = hasVariants ? null : getBulkTier(tiers, qty, mode);
+  const upcoming = nextTier(tiers, qty, mode);
   const inr = (n: number) => n.toLocaleString('en-IN');
+  const qtyUnitPrice = tierUnitPrice(price, appliedTier, mode);
+  /** Variant products: per-tier discount text; single products: the final ₹ price. */
+  const tierText = (tr: (typeof tiers)[number]): string => {
+    if (!hasVariants) return `₹${inr(tierUnitPrice(price, tr, mode))}`;
+    if (mode === 'percent') return t('product.tierOffPercent', { percent: tr.discountPercent ?? 0 });
+    if (mode === 'perSize') return t('product.tierFrom', { price: inr(lowestTierPrice(tr) ?? 0) });
+    return t('product.tierOff', { amount: inr(tr.discountPerUnit ?? 0), unit: unitWord });
+  };
+  let ribbon = '';
+  if (tier) {
+    if (!hasVariants) ribbon = t('product.bulkRibbon', { off: inr(price - tierUnitPrice(price, tier, mode)) });
+    else if (mode === 'percent') ribbon = t('product.bulkRibbonPercent', { percent: tier.discountPercent ?? 0 });
+    else if (mode === 'perSize') ribbon = t('product.bulkRibbonPlain');
+    else ribbon = t('product.bulkRibbon', { off: inr(tier.discountPerUnit ?? 0) });
+  }
   const setQty = (next: number) => {
     const clamped = Math.min(Math.max(next, 0), stock);
     if (cartItem) updateQuantity(cartItem.cartKey, clamped);
@@ -87,7 +103,7 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
         {hasTiers && !!tier && (
           <View style={[styles.ribbon, styles.topLeft]}>
             <Text variant="micro" weight="extrabold" style={styles.ribbonText} numberOfLines={1}>
-              {t('product.bulkRibbon', { off: inr(tier.discountPerUnit) })}
+              {ribbon}
             </Text>
           </View>
         )}
@@ -135,11 +151,7 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
             {compactTiers ? (
               <Text variant="micro" color="successDark" weight="bold" numberOfLines={2}>
                 {shownTiers
-                  .map((tr) =>
-                    hasVariants
-                      ? `${tr.minQty}+ ${t('product.tierOff', { amount: inr(tr.discountPerUnit), unit: unitWord })}`
-                      : `${tr.minQty}+ ₹${inr(Math.max(0, price - tr.discountPerUnit))}`,
-                  )
+                  .map((tr) => `${tr.minQty}+ ${tierText(tr)}`)
                   .join(' · ')}
               </Text>
             ) : (
@@ -159,9 +171,7 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
                         {`${tr.minQty}+ ${unitWord}`}
                       </Text>
                       <Text variant="caption" color="successDark" weight="extrabold" numberOfLines={1}>
-                        {hasVariants
-                          ? t('product.tierOff', { amount: inr(tr.discountPerUnit), unit: unitWord })
-                          : `₹${inr(Math.max(0, price - tr.discountPerUnit))}`}
+                        {tierText(tr)}
                       </Text>
                     </Pressable>
                   );
@@ -212,14 +222,14 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
               {qty > 1 && (
                 <View style={[styles.result, appliedTier && styles.resultOn]}>
                   <Text variant="micro" color={appliedTier ? 'successDark' : 'textMuted'} weight="bold">
-                    {appliedTier ? t('product.tierApplied') : ''}₹{inr(bulkUnitPrice(price, tiers, qty))} × {qty}
+                    {appliedTier ? t('product.tierApplied') : ''}₹{inr(qtyUnitPrice)} × {qty}
                   </Text>
                   <Text variant="bodySm" color="text" weight="extrabold">
-                    = ₹{inr(bulkUnitPrice(price, tiers, qty) * qty)}
+                    = ₹{inr(qtyUnitPrice * qty)}
                   </Text>
                   {!!appliedTier && (
                     <Text variant="micro" color="successDark" weight="bold">
-                      {t('product.saving', { amount: inr(appliedTier.discountPerUnit * qty) })}
+                      {t('product.saving', { amount: inr((price - qtyUnitPrice) * qty) })}
                     </Text>
                   )}
                   {!!upcoming && (
@@ -227,7 +237,7 @@ function ProductCardBase({ product, width, onPress, priority = false, style }: P
                       <Text variant="micro" color="secondaryDark" weight="bold">
                         {t('product.moreFor', {
                           qty: upcoming.minQty - qty,
-                          price: inr(Math.max(0, price - upcoming.discountPerUnit)),
+                          price: inr(tierUnitPrice(price, upcoming, mode)),
                           unit: unitWord,
                         })}
                       </Text>

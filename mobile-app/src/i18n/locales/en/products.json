@@ -184,7 +184,10 @@
       "row": "{{qty}}+ {{unit}}: {{price}}/{{unit}}",
       "off": "{{amount}} off",
       "applied": "Applied",
-      "nudge": "Add {{count}} more to get {{price}}/{{unit}}"
+      "nudge": "Add {{count}} more to get {{price}}/{{unit}}",
+      "offPercent": "{{percent}}% off",
+      "from": "from {{price}}",
+      "allSizes": "All sizes count together"
     }
   }
 }

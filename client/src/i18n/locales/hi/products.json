@@ -113,7 +113,8 @@
       "price": "{{price}}/{{unit}}",
       "off": "₹{{off}} कम",
       "applied": "लागू",
-      "next": "{{count}} और जोड़ें, {{price}}/{{unit}} पाएं"
+      "next": "{{count}} और जोड़ें, {{price}}/{{unit}} पाएं",
+      "sizesCombined": "सभी साइज़ की मात्रा जुड़कर गिनी जाती है"
     },
     "addMore": "और डालें",
     "addToCart": "कार्ट में डालें",

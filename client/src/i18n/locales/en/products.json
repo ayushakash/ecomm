@@ -113,7 +113,8 @@
       "price": "{{price}}/{{unit}}",
       "off": "₹{{off}} off",
       "applied": "Applied",
-      "next": "Add {{count}} more to get {{price}}/{{unit}}"
+      "next": "Add {{count}} more to get {{price}}/{{unit}}",
+      "sizesCombined": "Quantity of all sizes counts together"
     },
     "addMore": "Add More",
     "addToCart": "Add to Cart",

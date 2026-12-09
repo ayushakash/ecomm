@@ -11,11 +11,17 @@ const { isProductAvailable } = require('../utils/productAvailability');
 
 const router = express.Router();
 
-// Bulk pricing tiers: [{ minQty: int ≥ 2, discountPerUnit: ₹ ≥ 0 }]
+// Bulk pricing: bulkMode flat|percent|perSize; tiers [{ minQty: int ≥ 2, discountPerUnit?: ₹ ≥ 0,
+// discountPercent?: 0–90, variantPrices?: [{ label, price ≥ 0 }] }] (mode/variant rules checked by the model)
 const bulkTierValidators = [
+  body('bulkMode').optional().isIn(['flat', 'percent', 'perSize']).withMessage('Bulk mode must be flat, percent or perSize'),
   body('bulkTiers').optional().isArray().withMessage('Bulk tiers must be a list'),
   body('bulkTiers.*.minQty').isInt({ min: 2 }).withMessage('Bulk tier min qty must be a whole number of at least 2').toInt(),
-  body('bulkTiers.*.discountPerUnit').isFloat({ min: 0 }).withMessage('Bulk tier discount must be 0 or more').toFloat(),
+  body('bulkTiers.*.discountPerUnit').optional().isFloat({ min: 0 }).withMessage('Bulk tier discount must be 0 or more').toFloat(),
+  body('bulkTiers.*.discountPercent').optional().isFloat({ min: 0, max: 90 }).withMessage('Bulk tier % off must be between 0 and 90').toFloat(),
+  body('bulkTiers.*.variantPrices').optional().isArray().withMessage('Bulk tier size prices must be a list'),
+  body('bulkTiers.*.variantPrices.*.label').isString().trim().notEmpty().withMessage('Bulk tier size price needs a size label'),
+  body('bulkTiers.*.variantPrices.*.price').isFloat({ min: 0 }).withMessage('Bulk tier size price must be 0 or more').toFloat(),
 ];
 
 // @route   POST /api/products
@@ -57,7 +63,7 @@ router.post(
         return res.status(400).json({ errors: errors.array() });
       }
 
-      const { category, name, description, images, specifications, tags, price, unit, gstRate, gstType, variants, bulkTiers } = req.body;
+      const { category, name, description, images, specifications, tags, price, unit, gstRate, gstType, variants, bulkMode, bulkTiers } = req.body;
 
       console.log('📥 Received images:', images);
       console.log('📥 Images type:', typeof images);
@@ -86,6 +92,7 @@ router.post(
           gstRate: gstRate !== undefined ? gstRate : 18,
           gstType: gstType || 'exclusive',
           variants: variants || [],
+          bulkMode: bulkMode || 'flat',
           bulkTiers: bulkTiers || [],
           enabled: true,
         });
@@ -521,7 +528,7 @@ router.put('/:id', [
     const allowedUpdates = [
       'name', 'description', 'category', 'price', 'unit', 'stock',
       'enabled', 'images', 'specifications', 'tags', 'minOrderQuantity', 'deliveryTime',
-      'gstRate', 'gstType', 'variants', 'bulkTiers'
+      'gstRate', 'gstType', 'variants', 'bulkMode', 'bulkTiers'
     ];
 
     allowedUpdates.forEach(field => {

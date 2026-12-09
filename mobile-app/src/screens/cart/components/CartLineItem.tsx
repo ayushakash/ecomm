@@ -7,7 +7,7 @@ import Animated, { interpolate, useAnimatedStyle, type SharedValue } from 'react
 import { Icon, Image, QuantityStepper, Text } from '../../../components/ui';
 import { colors, layout, radii, spacing } from '../../../theme';
 import type { CartItem } from '../../../types/models';
-import { getBulkTier, lineUnitPrice, nextTier } from '../../../utils/bulkPricing';
+import { getBulkTier, nextTier, tierUnitPrice } from '../../../utils/bulkPricing';
 import { formatPrice } from '../../../utils/pricing';
 
 const ACTION_WIDTH = 88;
@@ -29,6 +29,8 @@ function DeleteAction({ drag }: { drag: SharedValue<number> }) {
 
 export interface CartLineItemProps {
   item: CartItem;
+  /** Combined quantity of every cart line of this product (all sizes) — picks the bulk tier. */
+  groupQty: number;
   onQuantityChange(cartKey: string, quantity: number): void;
   onRemove(cartKey: string): void;
   onOpen(item: CartItem): void;
@@ -36,9 +38,9 @@ export interface CartLineItemProps {
 
 /**
  * One cart row (web Cart.js line item): image, name, variant chip, unit price, stepper, line total; swipe left to remove.
- * Prices use the line's bulk tier (flat ₹ off per unit); a nudge offers the next tier.
+ * Prices use the bulk tier for the product's combined quantity (all sizes); a nudge offers the next tier.
  */
-export const CartLineItem = memo(function CartLineItem({ item, onQuantityChange, onRemove, onOpen }: CartLineItemProps) {
+export const CartLineItem = memo(function CartLineItem({ item, groupQty, onQuantityChange, onRemove, onOpen }: CartLineItemProps) {
   const { t } = useTranslation('cart');
   const remove = useCallback(() => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -57,11 +59,15 @@ export const CartLineItem = memo(function CartLineItem({ item, onQuantityChange,
     [item.cartKey, onQuantityChange, remove],
   );
 
-  const tier = getBulkTier(item.bulkTiers, item.quantity);
-  const unitPrice = lineUnitPrice(item);
-  const next = nextTier(item.bulkTiers, item.quantity);
-  // Don't nudge past known stock (stock 0 = unknown on older carts).
-  const upcoming = next && (item.stock <= 0 || next.minQty <= item.stock) ? next : null;
+  const mode = item.bulkMode ?? 'flat';
+  const tier = getBulkTier(item.bulkTiers, groupQty, mode);
+  const unitPrice = tierUnitPrice(item.price, tier, mode, item.variantLabel);
+  const next = nextTier(item.bulkTiers, groupQty, mode);
+  const nextPrice = next ? tierUnitPrice(item.price, next, mode, item.variantLabel) : item.price;
+  // Line quantity that brings the product group to the next tier.
+  const nudgeQty = next ? item.quantity + next.minQty - groupQty : 0;
+  // Only nudge when it lowers this line's price and stays within known stock (stock 0 = unknown on older carts).
+  const upcoming = next && nextPrice < unitPrice && (item.stock <= 0 || nudgeQty <= item.stock) ? next : null;
 
   return (
     <ReanimatedSwipeable
@@ -93,7 +99,7 @@ export const CartLineItem = memo(function CartLineItem({ item, onQuantityChange,
                   </Text>
                 </View>
               )}
-              {tier ? (
+              {unitPrice < item.price ? (
                 <View style={styles.unitPriceRow}>
                   <Text variant="caption" color="textMuted" strike>
                     {formatPrice(item.price)}
@@ -107,11 +113,11 @@ export const CartLineItem = memo(function CartLineItem({ item, onQuantityChange,
                   {formatPrice(item.price)} / {item.unit}
                 </Text>
               )}
-              {!!tier && (
+              {!!tier && unitPrice < item.price && (
                 <View style={styles.bulkTag}>
                   <Icon name="pricetags" size={11} color="successDark" />
                   <Text variant="micro" weight="bold" color="successDark">
-                    {t('lineItem.bulkApplied', { off: formatPrice(tier.discountPerUnit), unit: item.unit })}
+                    {t('lineItem.bulkApplied', { off: formatPrice(item.price - unitPrice), unit: item.unit })}
                   </Text>
                 </View>
               )}
@@ -135,7 +141,7 @@ export const CartLineItem = memo(function CartLineItem({ item, onQuantityChange,
           </View>
           {!!upcoming && (
             <Pressable
-              onPress={() => changeQty(upcoming.minQty)}
+              onPress={() => changeQty(nudgeQty)}
               accessibilityRole="button"
               hitSlop={4}
               style={({ pressed }) => [styles.nudge, pressed && styles.nudgePressed]}
@@ -143,8 +149,8 @@ export const CartLineItem = memo(function CartLineItem({ item, onQuantityChange,
               <Icon name="trending-down" size={14} color="successDark" />
               <Text variant="caption" weight="bold" color="successDark" style={styles.flex}>
                 {t('lineItem.nudge', {
-                  count: upcoming.minQty - item.quantity,
-                  price: formatPrice(Math.max(0, item.price - upcoming.discountPerUnit)),
+                  count: upcoming.minQty - groupQty,
+                  price: formatPrice(nextPrice),
                   unit: item.unit,
                 })}
               </Text>

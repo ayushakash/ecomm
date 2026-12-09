@@ -41,11 +41,18 @@ export interface ProductVariant {
   sku?: string;
 }
 
+/** How bulkTiers discount: flat ₹ off, % off, or a set price per size (variant label). */
+export type BulkMode = 'flat' | 'percent' | 'perSize';
+
 export interface BulkTier {
   /** Integer ≥ 2. */
   minQty: number;
-  /** ₹ off per unit (applies to the resolved base/variant/city price). */
-  discountPerUnit: number;
+  /** flat: ₹ off per unit (applies to the resolved base/variant/city price). */
+  discountPerUnit?: number;
+  /** percent: % off (0–90). */
+  discountPercent?: number;
+  /** perSize: tier price per variant label (same basis as variant price). */
+  variantPrices?: { label: string; price: number }[];
 }
 
 export interface Product {
@@ -71,8 +78,10 @@ export interface Product {
   mrp?: number;
   unit: ProductUnit | string;
   weight?: number;
-  /** Quantity tiers: flat ₹ off per unit once the line reaches minQty (utils/bulkPricing). */
+  /** Quantity tiers by combined product quantity (all sizes); see utils/bulkPricing. */
   bulkTiers?: BulkTier[];
+  /** Default 'flat'. */
+  bulkMode?: BulkMode;
   gstRate?: number;
   gstType?: GstType;
   variants?: ProductVariant[];
@@ -189,6 +198,7 @@ export interface CartItem {
   weight: number;
   /** Product's quantity tiers, copied on add and refreshed by syncCartPrices. */
   bulkTiers?: BulkTier[];
+  bulkMode?: BulkMode;
   gstRate?: number;
   gstType?: GstType;
   /** Present on items carried over from older carts; checkout validates against merchantIds. */

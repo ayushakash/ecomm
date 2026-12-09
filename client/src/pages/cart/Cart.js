@@ -11,7 +11,7 @@ import { useBulkWhatsApp } from '../../hooks/useBulkWhatsApp';
 import { useTranslation } from 'react-i18next';
 import analytics from '../../services/analytics';
 import { IMAGE_SIZES, productImageProps } from '../../utils/productImage';
-import { bulkUnitPrice, getBulkTier, lineTotal, nextTier } from '../../utils/bulkPricing';
+import { bulkUnitPrice, getBulkTier, groupQuantities, lineTotal, nextTier } from '../../utils/bulkPricing';
 import { formatINR } from '../../utils/rates';
 
 /**
@@ -45,6 +45,8 @@ const CartQtyInput = ({ quantity, onCommit, label }) => {
 const Cart = () => {
   const { t } = useTranslation('cart');
   const { cart, removeFromCart, updateQuantity, clearCart, syncCartPrices } = useCart();
+  // Bulk tiers count all sizes of a product together
+  const groupQty = groupQuantities(cart);
   const { user } = useAuth();
   const navigate = useNavigate();
   const isLoggedIn = !!user;
@@ -144,9 +146,10 @@ const Cart = () => {
           <div className="lg:col-span-8">
             <div className="bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden">
               {cart.map((item, index) => {
-                const unitNow = bulkUnitPrice(item, item.price, item.quantity);
-                const tier = getBulkTier(item, item.quantity);
-                const upcoming = nextTier(item, item.quantity);
+                const group = groupQty.get(item._id);
+                const unitNow = bulkUnitPrice(item, item.price, group, item.variantLabel);
+                const tier = unitNow < item.price ? getBulkTier(item, group) : null;
+                const upcoming = nextTier(item, group, item.price, item.variantLabel);
                 return (
                 <div key={item.cartKey} className={`p-3 sm:p-5 ${index !== cart.length - 1 ? 'border-b border-gray-100' : ''}`}>
                   <div className="flex gap-3">
@@ -176,9 +179,9 @@ const Cart = () => {
                             )}
                             <span className={unitNow < item.price ? 'font-bold text-green-700' : ''}>₹{unitNow.toLocaleString()}</span> / {item.unit}
                           </p>
-                          {tier && tier.discountPerUnit > 0 && (
+                          {tier && (
                             <span className="inline-block mt-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[11px] font-bold rounded-full">
-                              {t('item.bulkApplied', { qty: tier.minQty, off: tier.discountPerUnit.toLocaleString('en-IN'), unit: item.unit })}
+                              {t('item.bulkApplied', { qty: tier.minQty, off: (item.price - unitNow).toLocaleString('en-IN'), unit: item.unit })}
                             </span>
                           )}
                         </div>
@@ -219,20 +222,20 @@ const Cart = () => {
                           <p className="mt-0.5 text-[10px] text-gray-400">✎ {t('item.typeHint')}</p>
                         </div>
                         <span className="text-base font-bold text-primary-700">
-                          ₹{lineTotal(item).toLocaleString()}
+                          ₹{lineTotal(item, group).toLocaleString()}
                         </span>
                       </div>
 
                       {/* Nudge to the next bulk tier */}
-                      {upcoming && (!item.stock || upcoming.minQty <= item.stock) && (
+                      {upcoming && (!item.stock || upcoming.minQty - group + item.quantity <= item.stock) && (
                         <button
                           type="button"
-                          onClick={() => updateQuantity(item.cartKey, upcoming.minQty)}
+                          onClick={() => updateQuantity(item.cartKey, upcoming.minQty - group + item.quantity)}
                           className="mt-2 w-full text-left text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 hover:bg-amber-100 transition-colors"
                         >
                           {t('item.nextTier', {
-                            count: upcoming.minQty - item.quantity,
-                            price: formatINR(Math.max(0, item.price - upcoming.discountPerUnit)),
+                            count: upcoming.minQty - group,
+                            price: formatINR(bulkUnitPrice(item, item.price, upcoming.minQty, item.variantLabel)),
                             unit: item.unit
                           })}
                         </button>

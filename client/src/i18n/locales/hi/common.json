@@ -94,7 +94,11 @@
     "saving": "{{amount}} बचत",
     "nextTier": "{{count}} और लें → {{price}}/{{unit}}",
     "addChip": "{{count}} और डालें",
-    "editQty": "मात्रा बदलें"
+    "editQty": "मात्रा बदलें",
+    "bulkRibbonPercent": "थोक रेट ↓ {{percent}}%",
+    "bulkRibbonPlain": "थोक रेट ↓",
+    "tierOffPercent": "{{percent}}% कम",
+    "tierFrom": "से {{price}}"
   },
   "categoryCard": {
     "productCount_one": "{{count}} प्रोडक्ट",

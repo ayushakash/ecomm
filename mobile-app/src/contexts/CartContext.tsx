@@ -115,7 +115,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setCart((prev) => {
       if (prev.some((item) => item.cartKey === cartKey)) {
         return prev.map((item) =>
-          item.cartKey === cartKey ? { ...item, quantity: item.quantity + quantity, bulkTiers: product.bulkTiers ?? [] } : item,
+          item.cartKey === cartKey ? { ...item, quantity: item.quantity + quantity, bulkTiers: product.bulkTiers ?? [], bulkMode: product.bulkMode ?? 'flat' } : item,
         );
       }
       return [
@@ -134,6 +134,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           gstRate: product.gstRate,
           gstType: product.gstType,
           bulkTiers: product.bulkTiers ?? [],
+          bulkMode: product.bulkMode ?? 'flat',
         },
       ];
     });
@@ -165,7 +166,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const ids = [...new Set(cart.map((item) => item._id))];
     if (ids.length === 0) return 0;
     const fresh = await Promise.all(ids.map((id) => productAPI.getProduct(id).catch(() => null)));
-    const updates: Record<string, Pick<CartItem, 'price' | 'bulkTiers'>> = {};
+    const updates: Record<string, Pick<CartItem, 'price' | 'bulkTiers' | 'bulkMode'>> = {};
     let changed = 0;
     for (const item of cart) {
       const product = fresh.find((p) => p?._id === item._id);
@@ -173,9 +174,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const variant = item.variantLabel ? product.variants?.find((v) => v.label === item.variantLabel) : undefined;
       const price = variant ? variant.price : product.price;
       const bulkTiers = product.bulkTiers ?? [];
+      const bulkMode = product.bulkMode ?? 'flat';
       const priceChanged = price !== item.price;
-      if (priceChanged || JSON.stringify(bulkTiers) !== JSON.stringify(item.bulkTiers ?? [])) {
-        updates[item.cartKey] = { price, bulkTiers };
+      if (
+        priceChanged ||
+        bulkMode !== (item.bulkMode ?? 'flat') ||
+        JSON.stringify(bulkTiers) !== JSON.stringify(item.bulkTiers ?? [])
+      ) {
+        updates[item.cartKey] = { price, bulkTiers, bulkMode };
         if (priceChanged) changed += 1;
       }
     }
@@ -194,7 +200,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       isHydrated,
       cartCount: cart.length,
       totalQuantity: cart.reduce((n, item) => n + item.quantity, 0),
-      cartTotal: cart.reduce((sum, item) => sum + lineTotal(item), 0),
+      cartTotal: cart.reduce((sum, item) => sum + lineTotal(item, cart), 0),
       addToCart,
       removeFromCart,
       updateQuantity,

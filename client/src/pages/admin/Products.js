@@ -8,19 +8,289 @@ import ExcelImportExport from "../../components/products/ExcelImportExport";
 import axios from "axios";
 import { compressToWebP } from "../../utils/imageUtils";
 
-// Bulk tiers → clean, numeric, sorted list for the API; returns { error } when a row is invalid
-const normalizeBulkTiers = (rows = []) => {
+const BULK_MODES = [
+  { value: 'flat', label: '₹ off (all sizes)' },
+  { value: 'percent', label: '% off (all sizes)' },
+  { value: 'perSize', label: 'Price per size' },
+];
+
+const emptyBulkTier = () => ({ minQty: '', discountPerUnit: '', discountPercent: '', variantPrices: {} });
+
+// API tier → editable row (keeps every mode's value so switching modes loses nothing)
+const bulkTierToRow = (t) => ({
+  minQty: t.minQty,
+  discountPerUnit: t.discountPerUnit ?? '',
+  discountPercent: t.discountPercent ?? '',
+  variantPrices: Object.fromEntries((t.variantPrices || []).map((vp) => [vp.label, vp.price])),
+});
+
+const isBlank = (v) => String(v ?? '').trim() === '';
+
+// Final unit price for normal price P under a tier (mirrors the server's applyBulkTier)
+const bulkTierPrice = (mode, tier, label, normalPrice) => {
+  const p = Number(normalPrice) || 0;
+  let bulk = p;
+  if (mode === 'percent') {
+    if (!isBlank(tier.discountPercent)) bulk = Math.round(p * (1 - Number(tier.discountPercent) / 100) * 100) / 100;
+  } else if (mode === 'perSize') {
+    const cell = tier.variantPrices?.[label];
+    if (!isBlank(cell)) bulk = Number(cell);
+  } else if (!isBlank(tier.discountPerUnit)) {
+    bulk = Math.round((p - Number(tier.discountPerUnit)) * 100) / 100;
+  }
+  return Number.isFinite(bulk) ? Math.min(p, Math.max(0, bulk)) : p;
+};
+
+// Bulk tiers → clean, numeric, sorted list for the API (only the active mode's value); returns { error } when invalid
+const normalizeBulkTiers = (rows = [], mode = 'flat', variants = []) => {
+  const labels = variants.map((v) => v.label).filter(Boolean);
+  if (mode === 'perSize' && labels.length === 0) {
+    return { error: 'Bulk price: "Price per size" needs sizes — add sizes or pick ₹ off / % off' };
+  }
   const tiers = [];
   for (const row of rows) {
-    if (String(row.minQty ?? '') === '' && String(row.discountPerUnit ?? '') === '') continue; // blank row
+    const sizeCells = labels.filter((l) => !isBlank(row.variantPrices?.[l]));
+    const valueBlank = mode === 'perSize' ? sizeCells.length === 0
+      : isBlank(mode === 'percent' ? row.discountPercent : row.discountPerUnit);
+    if (isBlank(row.minQty) && valueBlank) continue; // blank row / column
     const minQty = Number(row.minQty);
-    const discountPerUnit = Number(row.discountPerUnit);
     if (!Number.isInteger(minQty) || minQty < 2) return { error: 'Bulk price: min qty must be a whole number of at least 2' };
-    if (row.discountPerUnit === '' || !Number.isFinite(discountPerUnit) || discountPerUnit < 0) return { error: 'Bulk price: ₹ off per unit must be 0 or more' };
     if (tiers.some(t => t.minQty === minQty)) return { error: `Bulk price: min qty ${minQty} is used twice` };
-    tiers.push({ minQty, discountPerUnit });
+    if (mode === 'percent') {
+      const discountPercent = Number(row.discountPercent);
+      if (isBlank(row.discountPercent) || !Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 90) {
+        return { error: `Bulk price ${minQty}+: % off must be between 0 and 90` };
+      }
+      tiers.push({ minQty, discountPercent });
+    } else if (mode === 'perSize') {
+      const variantPrices = [];
+      for (const label of sizeCells) {
+        const price = Number(row.variantPrices[label]);
+        if (!Number.isFinite(price) || price < 0) return { error: `Bulk price ${minQty}+: ${label} price must be 0 or more` };
+        variantPrices.push({ label, price });
+      }
+      tiers.push({ minQty, variantPrices });
+    } else {
+      const discountPerUnit = Number(row.discountPerUnit);
+      if (isBlank(row.discountPerUnit) || !Number.isFinite(discountPerUnit) || discountPerUnit < 0) {
+        return { error: `Bulk price ${minQty}+: ₹ off per unit must be 0 or more` };
+      }
+      tiers.push({ minQty, discountPerUnit });
+    }
   }
   return { tiers: tiers.sort((a, b) => a.minQty - b.minQty) };
+};
+
+const tierInputClass = "border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500";
+const decimalOnly = (value) => value.replace(/[^0-9.]/g, '');
+
+const BULK_MODE_HINTS = {
+  flat: 'Same ₹ off every unit, every size, once the quantity reaches the min qty.',
+  percent: 'Same % off every unit, every size, once the quantity reaches the min qty.',
+  perSize: 'Set the bulk price of each size per quantity column. Leave a cell empty for no discount on that size.',
+};
+
+// "Bulk Price (auto-applied)" editor: mode pills, tier rows (flat/percent) or size × qty grid (perSize), live preview
+const BulkPriceEditor = ({ formData, setFormData }) => {
+  const mode = formData.bulkMode || 'flat';
+  const tiers = formData.bulkTiers || [];
+  const hasSizes = formData.variants.length > 0;
+  const unitLabel = formData.unit ? `/${formData.unit}` : '';
+  // Preview / grid rows: each named size, or the product itself when it has no sizes
+  const priceRows = hasSizes
+    ? formData.variants.filter((v) => v.label).map((v) => ({ label: v.label, price: Number(v.price) || 0 }))
+    : [{ label: null, price: Number(formData.price) || 0 }];
+
+  const setMode = (bulkMode) => setFormData((f) => ({ ...f, bulkMode }));
+  const addTier = () => setFormData((f) => ({ ...f, bulkTiers: [...(f.bulkTiers || []), emptyBulkTier()] }));
+  const removeTier = (idx) => setFormData((f) => ({ ...f, bulkTiers: f.bulkTiers.filter((_, i) => i !== idx) }));
+  const updateTier = (idx, patch) =>
+    setFormData((f) => ({ ...f, bulkTiers: f.bulkTiers.map((t, i) => (i === idx ? { ...t, ...patch } : t)) }));
+
+  const minQtyInput = (tier, idx, className) => (
+    <input
+      type="text"
+      inputMode="numeric"
+      placeholder="e.g. 50"
+      aria-label="Min qty"
+      value={isBlank(tier.minQty) ? '' : String(tier.minQty)}
+      onChange={(e) => {
+        const raw = e.target.value.replace(/[^0-9]/g, '');
+        updateTier(idx, { minQty: raw === '' ? '' : parseInt(raw, 10) });
+      }}
+      className={`${tierInputClass} ${className}`}
+    />
+  );
+  const removeButton = (idx, className = '') => (
+    <button
+      type="button"
+      onClick={() => removeTier(idx)}
+      title="Remove tier"
+      className={`flex items-center justify-center text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg p-1.5 transition-colors ${className}`}
+    >
+      ✕
+    </button>
+  );
+
+  return (
+    <div className="border border-gray-200 rounded-lg p-4">
+      <div className="flex items-start justify-between gap-3 mb-3">
+        <div>
+          <label className="block text-sm font-semibold text-gray-800">Bulk Price (auto-applied)</label>
+          <p className="text-xs text-gray-500 mt-0.5">{BULK_MODE_HINTS[mode]} Highest matching tier wins.</p>
+        </div>
+        <button
+          type="button"
+          onClick={addTier}
+          disabled={mode === 'perSize' && !hasSizes}
+          className="shrink-0 flex items-center gap-1 px-3 py-1.5 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 disabled:opacity-50"
+        >
+          {mode === 'perSize' ? '+ Add qty column' : '+ Add Tier'}
+        </button>
+      </div>
+
+      <div role="radiogroup" aria-label="Bulk price type" className="flex flex-wrap gap-2 mb-3">
+        {BULK_MODES.map(({ value, label }) => {
+          const disabled = value === 'perSize' && !hasSizes;
+          const active = mode === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={disabled}
+              title={disabled ? 'Add sizes below to set a price per size' : undefined}
+              onClick={() => setMode(value)}
+              className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                active ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:border-blue-400'
+              } disabled:opacity-40 disabled:cursor-not-allowed`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {mode === 'perSize' && !hasSizes && (
+        <p className="text-xs text-red-600 mb-2">This product has no sizes — add sizes below or pick ₹ off / % off.</p>
+      )}
+
+      {tiers.length === 0 ? (
+        <p className="text-xs text-gray-400 italic text-center py-2">No bulk tiers — same price for any quantity.</p>
+      ) : mode === 'perSize' ? (
+        hasSizes && (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-xs font-medium text-gray-500">
+                  <th className="text-left font-medium px-1 py-1">Size</th>
+                  <th className="text-left font-medium px-1 py-1">Normal price</th>
+                  {tiers.map((tier, idx) => (
+                    <th key={idx} className="px-1 py-1 font-medium">
+                      <div className="flex items-center gap-1">
+                        {minQtyInput(tier, idx, 'w-20')}
+                        <span className="text-gray-500">+</span>
+                        {removeButton(idx)}
+                      </div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {priceRows.map(({ label, price }) => (
+                  <tr key={label} className="border-t border-gray-100">
+                    <td className="px-1 py-1 font-medium text-gray-800">{label}</td>
+                    <td className="px-1 py-1 text-gray-600">₹{price}{unitLabel}</td>
+                    {tiers.map((tier, idx) => {
+                      const cell = tier.variantPrices?.[label] ?? '';
+                      const noSaving = !isBlank(cell) && !(Number(cell) < price);
+                      return (
+                        <td key={idx} className="px-1 py-1">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="—"
+                            aria-label={`${label} price at ${tier.minQty || '?'}+`}
+                            value={String(cell)}
+                            onChange={(e) =>
+                              updateTier(idx, { variantPrices: { ...(tier.variantPrices || {}), [label]: decimalOnly(e.target.value) } })
+                            }
+                            title={noSaving ? 'Not below the normal price — no discount for this size' : undefined}
+                            className={`${tierInputClass} w-24 ${noSaving ? 'border-amber-400 bg-amber-50' : ''}`}
+                          />
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-xs text-gray-400 mt-1">Enter prices the same way as the size prices (same GST basis). Empty cell = no discount for that size.</p>
+          </div>
+        )
+      ) : (
+        <div className="space-y-2">
+          <div className="grid grid-cols-12 gap-2 text-xs font-medium text-gray-500 px-1">
+            <span className="col-span-5">Min qty</span>
+            <span className="col-span-5">{mode === 'percent' ? '% off / unit' : '₹ off / unit'}</span>
+            <span className="col-span-2"></span>
+          </div>
+          {tiers.map((tier, idx) => {
+            const field = mode === 'percent' ? 'discountPercent' : 'discountPerUnit';
+            return (
+              <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                {minQtyInput(tier, idx, 'col-span-5')}
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder={mode === 'percent' ? 'e.g. 5' : 'e.g. 10'}
+                  aria-label={mode === 'percent' ? '% off per unit' : '₹ off per unit'}
+                  value={String(tier[field] ?? '')}
+                  onChange={(e) => updateTier(idx, { [field]: decimalOnly(e.target.value) })}
+                  className={`${tierInputClass} col-span-5`}
+                />
+                {removeButton(idx, 'col-span-2')}
+              </div>
+            );
+          })}
+
+          {/* Live preview: final price per size at each tier */}
+          <div className="overflow-x-auto pt-1">
+            <table className="min-w-full text-xs">
+              <thead>
+                <tr className="text-gray-500">
+                  <th className="text-left font-medium px-1 py-1">{hasSizes ? 'Size' : 'Product'}</th>
+                  <th className="text-left font-medium px-1 py-1">Normal</th>
+                  {tiers.map((tier, idx) => (
+                    <th key={idx} className="text-left font-medium px-1 py-1">{isBlank(tier.minQty) ? '—' : `${tier.minQty}+`}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {priceRows.map(({ label, price }) => (
+                  <tr key={label ?? 'product'} className="border-t border-gray-100 text-gray-700">
+                    <td className="px-1 py-1 font-medium">{label ?? (formData.name || 'Price')}</td>
+                    <td className="px-1 py-1">₹{price}{unitLabel}</td>
+                    {tiers.map((tier, idx) => (
+                      <td key={idx} className="px-1 py-1 text-green-700 font-semibold">
+                        ₹{bulkTierPrice(mode, tier, label, price)}{unitLabel}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-gray-400">
+            Preview uses the prices entered here; the {mode === 'percent' ? '% off' : '₹ off'} comes off the price customers see (incl. city price).
+          </p>
+        </div>
+      )}
+
+      <p className="text-xs text-gray-600 mt-2">Quantity counts all sizes together.</p>
+    </div>
+  );
 };
 
 const Products = () => {
@@ -57,7 +327,8 @@ const Products = () => {
     enabled: true,
     gstRate: 18,
     gstType: "exclusive",
-    bulkTiers: [], // [{minQty, discountPerUnit}]
+    bulkMode: "flat", // flat | percent | perSize
+    bulkTiers: [], // rows: {minQty, discountPerUnit, discountPercent, variantPrices: {label: price}}
     variants: [], // [{label, price, stock}]
   });
   const [newCategory, setNewCategory] = useState("");
@@ -92,6 +363,7 @@ const Products = () => {
         enabled: true,
         gstRate: 18,
         gstType: "exclusive",
+        bulkMode: "flat",
         bulkTiers: [],
         variants: [],
       });
@@ -200,7 +472,7 @@ const Products = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    const { tiers: bulkTiers, error: tierError } = normalizeBulkTiers(formData.bulkTiers);
+    const { tiers: bulkTiers, error: tierError } = normalizeBulkTiers(formData.bulkTiers, formData.bulkMode, formData.variants);
     if (tierError) return toast.error(tierError);
 
     let imageUrls = formData.images || [];
@@ -241,7 +513,7 @@ const Products = () => {
   const handleEditSubmit = async (e) => {
     e.preventDefault();
 
-    const { tiers: bulkTiers, error: tierError } = normalizeBulkTiers(formData.bulkTiers);
+    const { tiers: bulkTiers, error: tierError } = normalizeBulkTiers(formData.bulkTiers, formData.bulkMode, formData.variants);
     if (tierError) return toast.error(tierError);
 
     let imageUrls = formData.images || [];
@@ -282,7 +554,8 @@ const Products = () => {
       enabled: product.enabled || false,
       gstRate: product.gstRate || 18,
       gstType: product.gstType || "exclusive",
-      bulkTiers: (product.bulkTiers || []).map(({ minQty, discountPerUnit }) => ({ minQty, discountPerUnit })),
+      bulkMode: product.bulkMode || "flat",
+      bulkTiers: (product.bulkTiers || []).map(bulkTierToRow),
       variants: product.variants || [],
     });
     setSelectedFiles([]);
@@ -420,6 +693,7 @@ const Products = () => {
       enabled: true,
       gstRate: 18,
       gstType: "exclusive",
+      bulkMode: "flat",
       bulkTiers: [],
       variants: [],
     });
@@ -831,88 +1105,7 @@ const ProductModal = ({ formData, setFormData, categories, onSubmit, onClose, on
           )}
         </div>
         {/* ── Bulk Price Tiers ── */}
-        <div className="border border-gray-200 rounded-lg p-4">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <label className="block text-sm font-semibold text-gray-800">Bulk Price (auto-applied)</label>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Flat ₹ off every unit once the cart quantity reaches the min qty. Highest matching tier wins; applies to every size.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                setFormData((f) => ({ ...f, bulkTiers: [...(f.bulkTiers || []), { minQty: '', discountPerUnit: '' }] }))
-              }
-              className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700"
-            >
-              + Add Tier
-            </button>
-          </div>
-
-          {(formData.bulkTiers || []).length === 0 ? (
-            <p className="text-xs text-gray-400 italic text-center py-2">No bulk tiers — same price for any quantity.</p>
-          ) : (
-            <div className="space-y-2">
-              <div className="grid grid-cols-12 gap-2 text-xs font-medium text-gray-500 px-1">
-                <span className="col-span-3">Min qty</span>
-                <span className="col-span-3">₹ off / unit</span>
-                <span className="col-span-5">Customer price</span>
-                <span className="col-span-1"></span>
-              </div>
-              {formData.bulkTiers.map((tier, idx) => {
-                const updateTier = (patch) =>
-                  setFormData((f) => ({
-                    ...f,
-                    bulkTiers: f.bulkTiers.map((t, i) => (i === idx ? { ...t, ...patch } : t)),
-                  }));
-                const off = Number(tier.discountPerUnit) || 0;
-                const unitLabel = formData.unit ? `/${formData.unit}` : '';
-                const bulkPrice = (p) => `₹${Math.max(0, Math.round(((Number(p) || 0) - off) * 100) / 100)}${unitLabel}`;
-                const preview = tier.minQty === ''
-                  ? '—'
-                  : `${tier.minQty}+ → ` + (formData.variants.length > 0
-                    ? formData.variants.map((v) => `${v.label || '?'} ${bulkPrice(v.price)}`).join(' · ')
-                    : bulkPrice(formData.price));
-                return (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="e.g. 50"
-                      value={tier.minQty === '' ? '' : String(tier.minQty)}
-                      onChange={(e) => {
-                        const raw = e.target.value.replace(/[^0-9]/g, '');
-                        updateTier({ minQty: raw === '' ? '' : parseInt(raw, 10) });
-                      }}
-                      className="col-span-3 border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                    />
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="e.g. 10"
-                      value={tier.discountPerUnit === '' ? '' : String(tier.discountPerUnit)}
-                      onChange={(e) => {
-                        const raw = e.target.value.replace(/[^0-9.]/g, '');
-                        updateTier({ discountPerUnit: raw });
-                      }}
-                      className="col-span-3 border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                    />
-                    <span className="col-span-5 text-xs text-gray-700 truncate" title={preview}>{preview}</span>
-                    <button
-                      type="button"
-                      onClick={() => setFormData((f) => ({ ...f, bulkTiers: f.bulkTiers.filter((_, i) => i !== idx) }))}
-                      className="col-span-1 flex items-center justify-center text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg p-1.5 transition-colors"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                );
-              })}
-              <p className="text-xs text-gray-400">Preview uses the price entered above; the ₹ off comes off the price customers see (incl. city price).</p>
-            </div>
-          )}
-        </div>
+        <BulkPriceEditor formData={formData} setFormData={setFormData} />
         {/* ── Variants Section ── */}
         <div className="border border-gray-200 rounded-lg p-4">
           <div className="flex items-center justify-between mb-3">

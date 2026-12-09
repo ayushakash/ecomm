@@ -470,23 +470,73 @@ class PricingCalculator {
 }
 
 /**
- * Resolve the bulk tier for a cart line and apply its flat ₹/unit discount.
- * Effective tier = the one with the highest minQty ≤ quantity; none → no discount.
+ * Resolve the active bulk tier for a quantity: highest minQty ≤ quantity, or null.
  * @param {Object} product - Product (doc or lean) with optional bulkTiers
- * @param {number} unitPrice - Already-resolved unit price (base, variant or city)
- * @param {number} quantity - Line quantity
- * @returns {{ unitPrice: number, tier: ({minQty:number, discountPerUnit:number}|null) }}
+ * @param {number} quantity - Combined quantity of the product in the cart (all sizes)
  */
-function applyBulkTier(product, unitPrice, quantity) {
+function resolveBulkTier(product, quantity) {
   let tier = null;
   for (const t of product?.bulkTiers || []) {
     if (t.minQty <= quantity && (!tier || t.minQty > tier.minQty)) tier = t;
   }
-  if (!tier || !(tier.discountPerUnit > 0)) return { unitPrice, tier: null };
+  return tier;
+}
+
+/**
+ * Apply the product's bulk tier to one cart line.
+ * Mode (product.bulkMode, default 'flat'):
+ *  - flat:    P − tier.discountPerUnit
+ *  - percent: P × (1 − tier.discountPercent/100), rounded to paise
+ *  - perSize: tier.variantPrices[variantLabel].price when below P (missing label → P)
+ * Never above P, never below 0.
+ * @param {Object} product - Product (doc or lean) with optional bulkMode/bulkTiers
+ * @param {number} unitPrice - Normal unit price P (base, variant or city; whatever basis the caller uses)
+ * @param {number} quantity - Combined quantity of this product across all cart lines (all sizes)
+ * @param {string|null} [variantLabel] - Line's variant label (perSize only)
+ * @param {(price:number) => number} [toUnitBasis] - Converts a perSize price (entered on the variant price basis)
+ *   to the basis of unitPrice, e.g. adding GST for a display price. Identity by default.
+ * @returns {{ unitPrice: number, tier: ({minQty:number}|null), discountPerUnit: number }}
+ *   discountPerUnit = P − bulk price; tier is null when nothing comes off.
+ */
+function applyBulkTier(product, unitPrice, quantity, variantLabel = null, toUnitBasis = (p) => p) {
+  const tier = resolveBulkTier(product, quantity);
+  if (!tier) return { unitPrice, tier: null, discountPerUnit: 0 };
+
+  let bulkPrice = unitPrice;
+  switch (product.bulkMode || 'flat') {
+    case 'percent':
+      if (tier.discountPercent > 0) bulkPrice = Math.round(unitPrice * (1 - tier.discountPercent / 100) * 100) / 100;
+      break;
+    case 'perSize': {
+      const entry = variantLabel ? (tier.variantPrices || []).find(vp => vp.label === variantLabel) : null;
+      if (entry && Number.isFinite(entry.price)) bulkPrice = toUnitBasis(entry.price);
+      break;
+    }
+    default:
+      if (tier.discountPerUnit > 0) bulkPrice = Math.round((unitPrice - tier.discountPerUnit) * 100) / 100;
+  }
+  bulkPrice = Math.max(0, bulkPrice);
+  if (!(bulkPrice < unitPrice)) return { unitPrice, tier: null, discountPerUnit: 0 };
+
   return {
-    unitPrice: Math.max(0, Math.round((unitPrice - tier.discountPerUnit) * 100) / 100),
-    tier: { minQty: tier.minQty, discountPerUnit: tier.discountPerUnit }
+    unitPrice: bulkPrice,
+    tier: { minQty: tier.minQty },
+    discountPerUnit: Math.round((unitPrice - bulkPrice) * 100) / 100
   };
+}
+
+/**
+ * Combined quantity per productId across cart lines (all sizes together) — the quantity bulk tiers count.
+ * @param {Array<{productId: any, quantity: number}>} items
+ * @returns {Map<string, number>}
+ */
+function combinedQuantities(items) {
+  const qty = new Map();
+  for (const item of items || []) {
+    const id = String(item.productId);
+    qty.set(id, (qty.get(id) || 0) + (Number(item.quantity) || 0));
+  }
+  return qty;
 }
 
 /**
@@ -513,5 +563,6 @@ module.exports = {
   PricingCalculator,
   getPricingCalculator,
   addPricingCalculator,
-  applyBulkTier
+  applyBulkTier,
+  combinedQuantities
 };

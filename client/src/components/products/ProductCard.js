@@ -8,7 +8,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import analytics from '../../services/analytics';
 import { useTranslation } from 'react-i18next';
 import { effectivePrice, formatINR, priceUnit } from '../../utils/rates';
-import { bestTier, displayTiers, getBulkTier, nextTier } from '../../utils/bulkPricing';
+import { bulkMode, displayTiers, getBulkTier, hasBulkTiers, lowestTierPrice, nextTier, tierUnitPrice } from '../../utils/bulkPricing';
 import { IMAGE_SIZES, productImageProps } from '../../utils/productImage';
 
 const ProductCard = ({ product, priority = false }) => {
@@ -21,18 +21,30 @@ const ProductCard = ({ product, priority = false }) => {
   const cartItem = getCartItem(product._id); // for non-variant products only
   const minVariantPrice = hasVariants ? effectivePrice(product) ?? 0 : null;
   const shownUnit = priceUnit(product);
-  // Biggest bulk discount, priced off the shown (cheapest) unit price
-  const topTier = bestTier(product);
   // Tier cards: products with discounting bulk tiers get the "buy more, pay less" layout
-  const isTierCard = Boolean(topTier);
+  const isTierCard = hasBulkTiers(product);
+  const mode = bulkMode(product);
   const unitLabel = (u) => (u ? t(`rates:units.${u}`, { defaultValue: u }) : '');
   const tierUnit = unitLabel(shownUnit);
   const basePrice = hasVariants ? minVariantPrice : (cartItem?.price ?? product.price);
   const cardTiers = isTierCard ? displayTiers(product).slice(-3) : [];
   const cartQty = cartItem?.quantity || 0;
   const appliedTier = cartQty ? getBulkTier(product, cartQty) : null;
-  const upcomingTier = cartQty ? nextTier(product, cartQty) : null;
-  const tierPrice = (tier) => Math.max(0, basePrice - (tier?.discountPerUnit || 0));
+  const upcomingTier = cartQty ? nextTier(product, cartQty, basePrice) : null;
+  const tierPrice = (tier) => tierUnitPrice(product, tier, basePrice);
+  // Ribbon: biggest flat ₹ / % off; per-size rates only say "bulk rate"
+  const cardTiersAll = isTierCard ? displayTiers(product) : [];
+  const ribbon = !isTierCard ? '' : mode === 'percent'
+    ? t('productCard.bulkRibbonPercent', { percent: Math.max(...cardTiersAll.map((x) => x.discountPercent)) })
+    : mode === 'perSize'
+      ? t('productCard.bulkRibbonPlain')
+      : t('productCard.bulkRibbon', { amount: Math.max(...cardTiersAll.map((x) => x.discountPerUnit)).toLocaleString('en-IN') });
+  // Variant cards can't show one final price: say what each tier takes off
+  const tierVariantText = (tier) => mode === 'percent'
+    ? t('productCard.tierOffPercent', { percent: tier.discountPercent })
+    : mode === 'perSize'
+      ? t('productCard.tierFrom', { price: formatINR(lowestTierPrice(tier)) })
+      : t('productCard.tierOff', { amount: formatINR(tier.discountPerUnit), unit: tierUnit });
 
   const getCurrentCity = () =>
     user && selectedAddress ? selectedAddress.city : (selectedCity ? selectedCity.city : null);
@@ -140,7 +152,7 @@ const ProductCard = ({ product, priority = false }) => {
           {isTierCard && (
             <div className="absolute top-2 left-0 z-10">
               <span className="block bg-green-600 text-white pl-2 pr-2.5 py-0.5 rounded-r-full text-xs font-bold shadow-sm">
-                {t('productCard.bulkRibbon', { amount: topTier.discountPerUnit.toLocaleString('en-IN') })}
+                {ribbon}
               </span>
             </div>
           )}
@@ -233,7 +245,7 @@ const ProductCard = ({ product, priority = false }) => {
                       {t('productCard.tierLabel', { qty: tier.minQty, unit: tierUnit })}
                     </span>
                     <span className="block whitespace-nowrap text-[13px] font-extrabold text-green-700">
-                      {hasVariants ? t('productCard.tierOff', { amount: formatINR(tier.discountPerUnit), unit: tierUnit }) : formatINR(tierPrice(tier))}
+                      {hasVariants ? tierVariantText(tier) : formatINR(tierPrice(tier))}
                     </span>
                   </>
                 );
@@ -269,7 +281,7 @@ const ProductCard = ({ product, priority = false }) => {
             {(appliedTier || upcomingTier) && (
               <p className="font-semibold">
                 {appliedTier && (
-                  <span className="text-green-700">{t('productCard.saving', { amount: formatINR(appliedTier.discountPerUnit * cartQty) })}</span>
+                  <span className="text-green-700">{t('productCard.saving', { amount: formatINR((basePrice - tierPrice(appliedTier)) * cartQty) })}</span>
                 )}
                 {appliedTier && upcomingTier && <span className="text-gray-400"> · </span>}
                 {upcomingTier && (

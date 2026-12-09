@@ -3,7 +3,7 @@ import { toast } from 'react-hot-toast';
 import { abandonedCartAPI, productAPI } from '../services/api';
 import analytics from '../services/analytics';
 import { priceUnit } from '../utils/rates';
-import { lineTotal } from '../utils/bulkPricing';
+import { groupQuantities, lineTotal } from '../utils/bulkPricing';
 
 const CartContext = createContext();
 
@@ -77,13 +77,13 @@ export const CartProvider = ({ children }) => {
     const ids = [...new Set(cart.map(item => item._id))];
     Promise.all(ids.map(id =>
       productAPI.getById(id)
-        .then(p => ({ id, ok: p && p.enabled !== false, bulkTiers: p?.bulkTiers || [] }))
+        .then(p => ({ id, ok: p && p.enabled !== false, bulkTiers: p?.bulkTiers || [], bulkMode: p?.bulkMode || 'flat' }))
         .catch(err => ({ id, ok: err?.response?.status !== 404 }))
     )).then(results => {
-      const tiersById = new Map(results.filter(r => r.bulkTiers).map(r => [r.id, r.bulkTiers]));
+      const tiersById = new Map(results.filter(r => r.bulkTiers).map(r => [r.id, { bulkTiers: r.bulkTiers, bulkMode: r.bulkMode }]));
       if (tiersById.size) {
         setCart(prev => prev.map(item =>
-          tiersById.has(item._id) ? { ...item, bulkTiers: tiersById.get(item._id) } : item
+          tiersById.has(item._id) ? { ...item, ...tiersById.get(item._id) } : item
         ));
       }
       const gone = new Set(results.filter(r => !r.ok).map(r => r.id));
@@ -130,7 +130,7 @@ export const CartProvider = ({ children }) => {
       if (existingItem) {
         return prevCart.map(item =>
           item.cartKey === cartKey
-            ? { ...item, quantity: item.quantity + quantity, bulkTiers: product.bulkTiers || [] }
+            ? { ...item, quantity: item.quantity + quantity, bulkTiers: product.bulkTiers || [], bulkMode: product.bulkMode || 'flat' }
             : item
         );
       }
@@ -150,6 +150,7 @@ export const CartProvider = ({ children }) => {
         gstRate: product.gstRate,
         gstType: product.gstType,
         bulkTiers: product.bulkTiers || [],
+        bulkMode: product.bulkMode || 'flat',
       }];
     });
 
@@ -184,8 +185,11 @@ export const CartProvider = ({ children }) => {
 
   // Client-side estimate (base/variant price less bulk tier); the cart page shows
   // the server's calculate-cart-totals numbers when available.
-  const getCartTotal = () =>
-    cart.reduce((total, item) => total + lineTotal(item), 0);
+  // Tier quantity is the combined quantity of every line of the same product.
+  const getCartTotal = () => {
+    const groups = groupQuantities(cart);
+    return cart.reduce((total, item) => total + lineTotal(item, groups.get(item._id)), 0);
+  };
 
   const getCartCount = () => cart.length;
 
@@ -228,10 +232,12 @@ export const CartProvider = ({ children }) => {
           }
 
           const freshTiers = freshProduct.bulkTiers || [];
-          const tiersChanged = JSON.stringify(freshTiers) !== JSON.stringify(item.bulkTiers || []);
+          const freshMode = freshProduct.bulkMode || 'flat';
+          const tiersChanged = JSON.stringify(freshTiers) !== JSON.stringify(item.bulkTiers || [])
+            || freshMode !== (item.bulkMode || 'flat');
           if (freshPrice !== item.price || tiersChanged) {
             if (freshPrice !== item.price) updatedCount++;
-            return { ...item, price: freshPrice, bulkTiers: freshTiers };
+            return { ...item, price: freshPrice, bulkTiers: freshTiers, bulkMode: freshMode };
           }
           return item;
         })
