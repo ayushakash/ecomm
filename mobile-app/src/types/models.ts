@@ -71,8 +71,6 @@ export interface Product {
   mrp?: number;
   unit: ProductUnit | string;
   weight?: number;
-  /** Legacy admin field; not shown to customers (bulk pricing lives in bulkTiers). */
-  bulkMinQty?: number;
   /** Quantity tiers: flat ₹ off per unit once the line reaches minQty (utils/bulkPricing). */
   bulkTiers?: BulkTier[];
   gstRate?: number;

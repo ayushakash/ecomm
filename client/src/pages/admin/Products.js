@@ -57,7 +57,6 @@ const Products = () => {
     enabled: true,
     gstRate: 18,
     gstType: "exclusive",
-    bulkMinQty: 10,
     bulkTiers: [], // [{minQty, discountPerUnit}]
     variants: [], // [{label, price, stock}]
   });
@@ -93,7 +92,6 @@ const Products = () => {
         enabled: true,
         gstRate: 18,
         gstType: "exclusive",
-        bulkMinQty: 10,
         bulkTiers: [],
         variants: [],
       });
@@ -284,7 +282,6 @@ const Products = () => {
       enabled: product.enabled || false,
       gstRate: product.gstRate || 18,
       gstType: product.gstType || "exclusive",
-      bulkMinQty: product.bulkMinQty ?? 10,
       bulkTiers: (product.bulkTiers || []).map(({ minQty, discountPerUnit }) => ({ minQty, discountPerUnit })),
       variants: product.variants || [],
     });
@@ -423,7 +420,6 @@ const Products = () => {
       enabled: true,
       gstRate: 18,
       gstType: "exclusive",
-      bulkMinQty: 10,
       bulkTiers: [],
       variants: [],
     });
@@ -833,26 +829,6 @@ const ProductModal = ({ formData, setFormData, categories, onSubmit, onClose, on
               </div>
             </>
           )}
-          <div>
-            <label className="block text-sm font-medium text-gray-700">
-              Bulk Order Min Qty
-              <span className="ml-1 text-xs text-gray-400 font-normal">(0 = hidden; WhatsApp shown above this qty)</span>
-            </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              value={formData.bulkMinQty === '' ? '' : String(formData.bulkMinQty)}
-              onChange={(e) => {
-                const raw = e.target.value.replace(/[^0-9]/g, '');
-                setFormData((f) => ({ ...f, bulkMinQty: raw === '' ? '' : parseInt(raw, 10) }));
-              }}
-              onBlur={() => {
-                setFormData((f) => ({ ...f, bulkMinQty: (f.bulkMinQty === '' || isNaN(Number(f.bulkMinQty))) ? 0 : Number(f.bulkMinQty) }));
-              }}
-              className="mt-1 block w-full border border-gray-300 rounded-md p-2"
-            />
-          </div>
         </div>
         {/* ── Bulk Price Tiers ── */}
         <div className="border border-gray-200 rounded-lg p-4">

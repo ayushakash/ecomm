@@ -56,7 +56,7 @@ router.post(
         return res.status(400).json({ errors: errors.array() });
       }
 
-      const { category, name, description, images, specifications, tags, price, unit, gstRate, gstType, variants, bulkMinQty, bulkTiers } = req.body;
+      const { category, name, description, images, specifications, tags, price, unit, gstRate, gstType, variants, bulkTiers } = req.body;
 
       console.log('📥 Received images:', images);
       console.log('📥 Images type:', typeof images);
@@ -85,7 +85,6 @@ router.post(
           gstRate: gstRate !== undefined ? gstRate : 18,
           gstType: gstType || 'exclusive',
           variants: variants || [],
-          bulkMinQty: bulkMinQty !== undefined ? bulkMinQty : 10,
           bulkTiers: bulkTiers || [],
           enabled: true,
         });
@@ -540,7 +539,7 @@ router.put('/:id', [
     const allowedUpdates = [
       'name', 'description', 'category', 'price', 'unit', 'stock',
       'enabled', 'images', 'specifications', 'tags', 'minOrderQuantity', 'deliveryTime',
-      'gstRate', 'gstType', 'variants', 'bulkMinQty', 'bulkTiers'
+      'gstRate', 'gstType', 'variants', 'bulkTiers'
     ];
 
     allowedUpdates.forEach(field => {

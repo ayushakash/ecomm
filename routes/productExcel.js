@@ -20,7 +20,7 @@ const GST_TYPES = Product.schema.path('gstType').enumValues;
 const PRODUCT_COLUMNS = [
   ['SKU', 'sku', 18], ['Name*', 'name', 32], ['Description*', 'description', 40], ['Category*', 'category', 22],
   ['Brand', 'brand', 16], ['Grade', 'grade', 12], ['Unit', 'unit', 12], ['Price', 'price', 10], ['MRP', 'mrp', 10],
-  ['GST Rate', 'gstRate', 10], ['GST Type', 'gstType', 12], ['Weight (kg)', 'weight', 12], ['Bulk Min Qty', 'bulkMinQty', 12],
+  ['GST Rate', 'gstRate', 10], ['GST Type', 'gstType', 12], ['Weight (kg)', 'weight', 12],
   ['Tags', 'tags', 24], ['Images', 'images', 40], ['Enabled', 'enabled', 10]
 ];
 const VARIANT_COLUMNS = [
@@ -154,7 +154,7 @@ router.get('/catalog/export', verifyToken, requireAdmin, async (req, res) => {
     const productSheet = addSheet(workbook, 'Products', PRODUCT_COLUMNS, products.map((p) => ({
       sku: p.sku, name: p.name, description: p.description, category: p.category?.name || '',
       brand: p.specifications?.brand || '', grade: p.specifications?.grade || '', unit: p.unit,
-      price: p.price, mrp: p.mrp, gstRate: p.gstRate, gstType: p.gstType, weight: p.weight, bulkMinQty: p.bulkMinQty,
+      price: p.price, mrp: p.mrp, gstRate: p.gstRate, gstType: p.gstType, weight: p.weight,
       tags: (p.tags || []).join(', '), images: (p.images || []).join(', '), enabled: yesNo(p.enabled)
     })));
     listValidation(productSheet, 'unit', UNITS);
@@ -273,7 +273,6 @@ async function planCatalogImport(workbook) {
       gstRate,
       gstType: row.gstType !== undefined ? normKey(row.gstType) : undefined,
       weight: parseNumber(row.weight, { field: 'Weight' }, errors, S, r),
-      bulkMinQty: parseNumber(row.bulkMinQty, { field: 'Bulk Min Qty', integer: true }, errors, S, r),
       tags: splitList(row.tags), images: splitList(row.images),
       enabled: parseBool(row.enabled, 'Enabled', errors, S, r)
     };
@@ -353,7 +352,7 @@ function applyProductFields(doc, fields, categoryId) {
   set('description', fields.description);
   set('specifications.brand', fields.brand);
   set('specifications.grade', fields.grade);
-  ['unit', 'price', 'mrp', 'gstRate', 'gstType', 'weight', 'bulkMinQty', 'tags', 'images', 'enabled']
+  ['unit', 'price', 'mrp', 'gstRate', 'gstType', 'weight', 'tags', 'images', 'enabled']
     .forEach((k) => set(k, fields[k]));
   if (categoryId) doc.category = categoryId;
 }
