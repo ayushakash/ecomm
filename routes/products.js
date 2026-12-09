@@ -7,6 +7,7 @@ const MerchantProduct = require('../models/MerchantProduct');
 const Category = require('../models/Category');
 const mongoose = require("mongoose");
 const { getPricingCalculator } = require('../utils/pricingUtils');
+const { isProductAvailable } = require('../utils/productAvailability');
 
 const router = express.Router();
 
@@ -425,27 +426,8 @@ router.get('/:id', optionalAuth, async (req, res) => {
     const role = req.user?.role || 'guest';
 
     // For customers and guests, verify that at least one active merchant has this product
-    if (role === 'customer' || role === 'guest') {
-      // Get all active merchants
-      const activeMerchants = await Merchant.find({
-        activeStatus: { $in: ['approved', 'active'] },
-        isActive: true
-      }).distinct('_id');
-
-      // Check if this product is available from any active merchant (base stock or variant stock)
-      const hasAvailableProduct = await MerchantProduct.findOne({
-        productId: product._id,
-        merchantId: { $in: activeMerchants },
-        enabled: true,
-        $or: [
-          { stock: { $gt: 0 } },
-          { 'variantPricing.stock': { $gt: 0 } }
-        ]
-      });
-
-      if (!hasAvailableProduct) {
-        return res.status(404).json({ message: 'Product not available' });
-      }
+    if ((role === 'customer' || role === 'guest') && !(await isProductAvailable(product._id))) {
+      return res.status(404).json({ message: 'Product not available' });
     }
 
     // Get pricing calculator for centralized pricing logic

@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const Product = require('../models/Product');
+const { availableProductIds } = require('../utils/productAvailability');
 
 // Public site URL — configurable, defaults to production domain.
 const SITE_URL = (process.env.SITE_URL || process.env.CLIENT_URL || 'https://chardeevari.in').replace(/\/$/, '');
@@ -53,10 +54,11 @@ const urlEntry = (loc, lastmod, images = []) =>
   images.map((src) => `    <image:image><image:loc>${xmlEscape(src)}</image:loc></image:image>\n`).join('') +
   `  </url>`;
 
-// GET /sitemap.xml — dynamic sitemap of static pages + all enabled products.
+// GET /sitemap.xml — dynamic sitemap of static pages + products customers can open
+// (enabled and stocked by an active merchant; others 404 on the detail route).
 router.get('/sitemap.xml', async (req, res) => {
   try {
-    const products = await Product.find({ enabled: true })
+    const products = await Product.find({ enabled: true, _id: { $in: await availableProductIds() } })
       .select('_id updatedAt images')
       .sort({ updatedAt: -1 })
       .limit(5000)
