@@ -7,10 +7,10 @@
     "openCalculator": "Open calculator"
   },
   "hero": {
-    "badge": "★ Trusted since 2000 · Ranchi ka bharosa",
+    "badge": "Ranchi ka apna building material app",
     "title": "Order Building Materials Online in",
-    "body": "Cement, TMT steel (sariya), sand, bricks & aggregates — apne hi fleet se same-day delivery, ghar tak.",
-    "pill": "Same-day delivery · Own fleet"
+    "body": "Cement, TMT steel (sariya), sand, bricks & aggregates — paas ke trusted partner se same-day delivery, site tak.",
+    "pill": "Same-day delivery · Cash on delivery"
   },
   "bulkSlide": {
     "badge": "BUILDERS & CONTRACTORS",
@@ -26,6 +26,7 @@
   },
   "filterA11y": "Sort and filter products",
   "deliveringIn": "Currently delivering in:",
+  "sixtyMinDelivery": "60-min delivery",
   "shopByCategory": "Shop by category",
   "allMaterials": "All Building Materials",
   "noStores": "No stores here yet",
@@ -51,10 +52,10 @@
     "notInAreaMessage": "This material isn't available in your area yet — coming soon"
   },
   "trust": {
-    "years": "25+",
-    "yearsLabel": "Years in\nbusiness",
-    "onTime": "On-time",
-    "onTimeLabel": "Own-fleet\ndelivery",
+    "years": "~60 min",
+    "yearsLabel": "Delivery from\nnearby partner",
+    "onTime": "COD",
+    "onTimeLabel": "Cash on\ndelivery",
     "genuine": "100%",
     "genuineLabel": "Genuine\nbrands"
   },

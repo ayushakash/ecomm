@@ -57,6 +57,8 @@ import { useTranslation } from 'react-i18next';
 const LOGO = require('../../../assets/logo.png');
 const SORT_OPTIONS: SortOption[] = ['name', 'latest', 'price-low', 'price-high'];
 const MAX_CATEGORY_TILES = 10;
+/** Shown when the server predates /settings/public servedAreas. */
+const FALLBACK_SERVED_AREAS = ['Kadru', 'Harmu', 'Ashok Nagar', 'Doranda'];
 const ORDER_MESSAGE = 'Hi, I want to order building materials from Chardeevari.';
 const CTA_ICONS: Record<Exclude<BannerCtaType, 'none'>, IconName> = {
   products: 'grid-outline',
@@ -267,17 +269,16 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>
 
   const listHeader = (
     <View style={styles.listHeader}>
-      {!!settings?.serviceAreasNote && (
-        <View style={styles.serviceStrip}>
-          <Icon name="bus-outline" size={14} color="primary" />
-          <Text variant="caption" color="textSecondary" style={styles.flex} numberOfLines={2}>
-            {t('deliveringIn')}{' '}
-            <Text variant="caption" weight="bold">
-              {settings.serviceAreasNote}
-            </Text>
+      <View style={styles.serviceStrip}>
+        <Icon name="bus-outline" size={14} color="primary" />
+        <Text variant="caption" color="textSecondary" style={styles.flex} numberOfLines={3}>
+          {t('deliveringIn')}{' '}
+          <Text variant="caption" weight="bold">
+            {`${(settings?.servedAreas?.length ? settings.servedAreas : FALLBACK_SERVED_AREAS).join(', ')} — ${t('sixtyMinDelivery')}`}
           </Text>
-        </View>
-      )}
+          {settings?.serviceAreasNote ? ` · ${settings.serviceAreasNote}` : ''}
+        </Text>
+      </View>
 
       {user && !selectedAddress && !selectedCity && (
         <SelectLocationBanner

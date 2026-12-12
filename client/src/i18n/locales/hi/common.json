@@ -3,9 +3,12 @@
     "label": "भाषा",
     "changeLater": "आप इसे कभी भी ऊपर की पट्टी से बदल सकते हैं।"
   },
+  "floatingWhatsApp": {
+    "label": "WhatsApp पर ऑर्डर करें",
+    "message": "Hi, I want to order building materials from Chardeevari."
+  },
   "contactBar": {
     "whatsapp": "WhatsApp पर रेट पूछें",
-    "call": "Call करें",
     "messages": {
       "cement": "नमस्ते, मुझे सीमेंट का आज का रेट चाहिए",
       "steel": "नमस्ते, मुझे सरिया (TMT) का आज का रेट चाहिए",

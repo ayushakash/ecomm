@@ -10,6 +10,11 @@
     "appTitle": "Chardeevari app",
     "appLine": "Rate alerts, order tracking & easy reorder"
   },
+  "trustShort": {
+    "fast": "~60 min delivery",
+    "cod": "Cash on delivery",
+    "genuine": "100% genuine"
+  },
   "trust": {
     "fast": {
       "value": "~60 min",
@@ -35,7 +40,8 @@
     "orderTitle": "Order on WhatsApp or call",
     "orderBody": "Send your material list or call us — delivery to your site in about 60 minutes.",
     "orderMessage": "Hi, I want to order building materials from Chardeevari.",
-    "call": "Call to order"
+    "call": "Call to order",
+    "bulkLine": "Bulk rate: buy more, pay less →"
   },
   "search": {
     "placeholder": "Search materials..."
@@ -72,7 +78,8 @@
   },
   "rateLinks": {
     "title": "Today's building material rates in Ranchi",
-    "brandsTitle": "Rates by brand"
+    "brandsTitle": "Rates by brand",
+    "mobileToggle": "Today's rates & brand pages"
   },
   "results": {
     "allMaterials": "Building Materials in Ranchi – Today's Rates",

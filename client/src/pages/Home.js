@@ -8,7 +8,11 @@ import {
   ChevronRightIcon,
   MagnifyingGlassIcon,
   MapPinIcon,
-  ArrowPathIcon
+  ArrowPathIcon,
+  BoltIcon,
+  BanknotesIcon,
+  CheckBadgeIcon,
+  PhoneIcon
 } from '@heroicons/react/24/outline';
 import ProductCard from '../components/products/ProductCard';
 import ProductCardSkeleton from '../components/products/ProductCardSkeleton';
@@ -37,6 +41,15 @@ const Home = () => {
   const [showPriceFilter, setShowPriceFilter] = useState(false);
   const [showAddressModal, setShowAddressModal] = useState(false);
   const categoryScrollRef = useRef(null);
+  const rateLinksRef = useRef(null);
+
+  // The rate/brand link block is a closed <details> on phones; desktop shows it open.
+  // Not during prerender, so the snapshot (served to phones too) stays closed.
+  useEffect(() => {
+    if (navigator.userAgent !== 'ReactSnap' && window.matchMedia('(min-width: 768px)').matches && rateLinksRef.current) {
+      rateLinksRef.current.open = true;
+    }
+  }, []);
 
   // Debounce search query
   useEffect(() => {
@@ -123,9 +136,9 @@ const Home = () => {
         keywords="building material shop Ranchi, building material Ranchi, construction material supplier Ranchi, building material Kadru, building material Harmu, building material Doranda, building material Ashok Nagar"
       />
       {/* Hero Banner */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-6">
         <div
-          className="relative overflow-hidden rounded-[22px] text-white px-5 py-6 sm:px-9 sm:py-9 shadow-[0_16px_30px_-16px_rgba(30,42,58,0.6)]"
+          className="relative overflow-hidden rounded-[22px] text-white px-4 py-4 sm:px-9 sm:py-9 shadow-[0_16px_30px_-16px_rgba(30,42,58,0.6)]"
           style={{ background: 'radial-gradient(120% 140% at 85% 0%,#2C3E54 0%,#1E2A3A 55%)' }}
         >
           {/* orange glow */}
@@ -134,34 +147,34 @@ const Home = () => {
             style={{ background: 'radial-gradient(circle,rgba(241,140,52,.32),transparent 70%)' }}
           />
           <div className="relative max-w-2xl">
-            <span className="inline-flex items-center gap-1.5 bg-brand-500/15 border border-brand-500/40 text-brand-300 text-[11px] font-bold px-2.5 py-1.5 rounded-full tracking-wide">
+            <span className="hidden sm:inline-flex items-center gap-1.5 bg-brand-500/15 border border-brand-500/40 text-brand-300 text-[11px] font-bold px-2.5 py-1.5 rounded-full tracking-wide">
               {t('hero.badge')}
             </span>
-            <h1 className="mt-3 text-2xl sm:text-4xl font-extrabold leading-tight tracking-tight">
+            <h1 className="sm:mt-3 text-xl sm:text-4xl font-extrabold leading-tight tracking-tight">
               {t('hero.titlePrefix')}<span className="text-brand-400">{t('hero.titleCity')}</span>{t('hero.titleSuffix')}
             </h1>
-            <p className="mt-2 text-sm sm:text-base text-[#B7C0CC] leading-relaxed">
+            <p className="hidden sm:block mt-2 text-sm sm:text-base text-[#B7C0CC] leading-relaxed">
               {t('hero.subtitle')}
             </p>
-            <div className="mt-3.5 flex flex-wrap items-center gap-3">
+            <div className="mt-3 sm:mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-2">
               <div className="inline-flex items-center gap-2 bg-success-400/15 border border-success-500/45 px-3 py-1.5 rounded-xl">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M3 13h11V6H3v7Zm11-4h4l3 3v2h-7V9Z" stroke="#4ADE80" strokeWidth="1.8" strokeLinejoin="round"/><circle cx="7" cy="17.5" r="2" stroke="#4ADE80" strokeWidth="1.8"/><circle cx="17.5" cy="17.5" r="2" stroke="#4ADE80" strokeWidth="1.8"/></svg>
                 <span className="text-xs font-bold text-success-300">{t('hero.fastDelivery')}</span>
               </div>
               <Link to="/aaj-ka-rate" className="text-xs sm:text-sm font-bold text-brand-300 hover:text-brand-200">{t('hero.aajKaRate')}</Link>
             </div>
-            <div className="mt-4 flex items-center gap-3">
-              <PlayStoreBadge placement="home_hero" className="h-11 sm:h-12" />
+            <div className="mt-3 sm:mt-4 flex items-center gap-3">
+              <PlayStoreBadge placement="home_hero" className="h-9 sm:h-12" />
               <div className="min-w-0 leading-tight">
                 <p className="text-sm font-bold text-white">{t('hero.appTitle')}</p>
-                <p className="text-xs text-[#B7C0CC]">{t('hero.appLine')}</p>
+                <p className="hidden sm:block text-xs text-[#B7C0CC]">{t('hero.appLine')}</p>
               </div>
             </div>
           </div>
         </div>
 
-        {/* trust strip */}
-        <div className="mt-3 grid grid-cols-3 gap-2 sm:gap-3">
+        {/* trust strip (phones get a slim one-line version below the categories) */}
+        <div className="mt-3 hidden md:grid grid-cols-3 gap-3">
           {[
             { id: 'fast', c: 'text-success-600' },
             { id: 'cod', c: 'text-ink-700' },
@@ -451,8 +464,32 @@ const Home = () => {
           </div>
         </div>
       </div>
-      {/* Bulk-rate strip + plain order card (mirrors the app home; no price claims) */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 grid gap-3 md:grid-cols-2">
+      {/* Phones: one slim bulk-rate line + one slim trust line instead of the cards below
+          (the floating WhatsApp button covers ordering). */}
+      <div className="md:hidden px-4 pt-3 space-y-2">
+        <div className="flex items-center gap-2">
+          <Link to="/products" className="flex-1 min-w-0 truncate rounded-xl bg-green-50 border border-green-200 px-3 py-2 text-sm font-bold text-green-800">
+            {t('promo.bulkLine')}
+          </Link>
+          {callNumber && (
+            <a
+              href={`tel:+${callNumber}`}
+              aria-label={t('promo.call')}
+              className="flex-shrink-0 flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500 text-white"
+            >
+              <PhoneIcon className="h-4 w-4" />
+            </a>
+          )}
+        </div>
+        <ul className="flex items-center justify-between gap-1 text-[11px] font-semibold text-gray-600 whitespace-nowrap">
+          <li className="flex items-center gap-1"><BoltIcon className="h-3.5 w-3.5 text-success-600" aria-hidden="true" />{t('trustShort.fast')}</li>
+          <li className="flex items-center gap-1"><BanknotesIcon className="h-3.5 w-3.5 text-ink-700" aria-hidden="true" />{t('trustShort.cod')}</li>
+          <li className="flex items-center gap-1"><CheckBadgeIcon className="h-3.5 w-3.5 text-ink-700" aria-hidden="true" />{t('trustShort.genuine')}</li>
+        </ul>
+      </div>
+
+      {/* Bulk-rate strip + plain order card (mirrors the app home; no price claims) — desktop */}
+      <div className="hidden md:grid max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 gap-3 md:grid-cols-2">
         <div className="rounded-2xl bg-gradient-to-br from-ink-800 to-ink-700 p-5 text-white">
           <p className="text-xl font-extrabold">
             {t('promo.bulkTitle')} <span className="text-brand-400">{t('promo.bulkHighlight')}</span>
@@ -488,7 +525,7 @@ const Home = () => {
       </div>
 
       {/* Results Summary */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-3 md:py-6">
         <div>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-ink-700 tracking-tight">
             {selectedCategory === 'all' ? t('results.allMaterials') : categoriesData?.find(cat => cat._id === selectedCategory)?.name || t('results.products')}
@@ -500,7 +537,7 @@ const Home = () => {
       </div>
 
       {/* Products Grid */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8 md:pb-16">
         {productsLoading || isLoadingMerchants ? (
           <div className="grid gap-3 sm:gap-6 grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {[...Array(8)].map((_, i) => <ProductCardSkeleton key={i} />)}
@@ -573,33 +610,40 @@ const Home = () => {
       </div>
 
       {/* Crawlable links to every rate and brand page (keyword anchor text), so the
-          rate pages, not the homepage, rank for "cement rate in Ranchi" etc. */}
-      <nav aria-labelledby="home-rate-links" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
-        <h2 id="home-rate-links" className="text-lg font-extrabold text-ink-700 tracking-tight">{t('rateLinks.title')}</h2>
-        <ul className="mt-3 flex flex-wrap gap-2.5">
-          <li>
-            <Link to="/aaj-ka-rate" className="inline-block px-4 py-2.5 rounded-full text-sm font-bold border border-brand-500/40 bg-white text-brand-600 hover:bg-gray-50">
-              {tl('related.aajKaRate')}
-            </Link>
-          </li>
-          {Object.values(LANDING_CONFIGS).map((c) => (
-            <li key={c.key}>
-              <Link to={`/${c.slug}`} className="inline-block px-4 py-2.5 rounded-full text-sm font-bold border border-[#E7E9ED] bg-white text-gray-600 hover:bg-gray-50 hover:text-ink-700">
-                {tl(`pages.${c.key}.linkLabel`)}
+          rate pages, not the homepage, rank for "cement rate in Ranchi" etc.
+          Always in the DOM; a closed <details> on phones, opened on desktop (see effect). */}
+      <nav aria-labelledby="home-rate-links" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-4 md:pb-16">
+        <details ref={rateLinksRef} className="group">
+        <summary className="md:hidden list-none [&::-webkit-details-marker]:hidden flex items-center justify-between cursor-pointer rounded-xl border border-[#E7E9ED] bg-white px-4 py-3 text-sm font-bold text-ink-700">
+          {t('rateLinks.mobileToggle')}
+          <ChevronDownIcon className="h-4 w-4 text-gray-500 transition-transform group-open:rotate-180" aria-hidden="true" />
+        </summary>
+          <h2 id="home-rate-links" className="mt-4 md:mt-0 text-lg font-extrabold text-ink-700 tracking-tight">{t('rateLinks.title')}</h2>
+          <ul className="mt-3 flex flex-wrap gap-2.5">
+            <li>
+              <Link to="/aaj-ka-rate" className="inline-block px-4 py-2.5 rounded-full text-sm font-bold border border-brand-500/40 bg-white text-brand-600 hover:bg-gray-50">
+                {tl('related.aajKaRate')}
               </Link>
             </li>
-          ))}
-        </ul>
-        <h3 className="mt-5 text-base font-extrabold text-ink-700 tracking-tight">{t('rateLinks.brandsTitle')}</h3>
-        <ul className="mt-3 flex flex-wrap gap-2.5">
-          {Object.values(BRAND_CONFIGS).map((c) => (
-            <li key={c.key}>
-              <Link to={`/${c.slug}`} className="inline-block px-4 py-2.5 rounded-full text-sm font-bold border border-[#E7E9ED] bg-white text-gray-600 hover:bg-gray-50 hover:text-ink-700">
-                {tl(`pages.${c.key}.linkLabel`)}
-              </Link>
-            </li>
-          ))}
-        </ul>
+            {Object.values(LANDING_CONFIGS).map((c) => (
+              <li key={c.key}>
+                <Link to={`/${c.slug}`} className="inline-block px-4 py-2.5 rounded-full text-sm font-bold border border-[#E7E9ED] bg-white text-gray-600 hover:bg-gray-50 hover:text-ink-700">
+                  {tl(`pages.${c.key}.linkLabel`)}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <h3 className="mt-5 text-base font-extrabold text-ink-700 tracking-tight">{t('rateLinks.brandsTitle')}</h3>
+          <ul className="mt-3 flex flex-wrap gap-2.5">
+            {Object.values(BRAND_CONFIGS).map((c) => (
+              <li key={c.key}>
+                <Link to={`/${c.slug}`} className="inline-block px-4 py-2.5 rounded-full text-sm font-bold border border-[#E7E9ED] bg-white text-gray-600 hover:bg-gray-50 hover:text-ink-700">
+                  {tl(`pages.${c.key}.linkLabel`)}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </details>
       </nav>
 
       {/* Address Selection Modal */}

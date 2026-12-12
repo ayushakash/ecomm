@@ -178,7 +178,7 @@ export default function LocationPickerScreen({ navigation, route }: RootStackScr
       <ScreenHeader
         title={t('picker.title')}
         icon="navigate-outline"
-        subtitle={settings?.serviceAreasNote ? t('picker.deliveringIn', { areas: settings.serviceAreasNote }) : undefined}
+        subtitle={settings?.servedAreas?.length ? t('picker.deliveringIn', { areas: settings.servedAreas.join(', ') }) : settings?.serviceAreasNote ? t('picker.deliveringIn', { areas: settings.serviceAreasNote }) : undefined}
         backIcon="close"
         back={close}
       />

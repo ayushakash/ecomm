@@ -10,6 +10,11 @@
     "appTitle": "Chardeevari ऐप",
     "appLine": "रेट अलर्ट, ऑर्डर ट्रैकिंग और आसान री-ऑर्डर"
   },
+  "trustShort": {
+    "fast": "~60 मिनट डिलीवरी",
+    "cod": "डिलीवरी पर नकद",
+    "genuine": "100% असली ब्रांड"
+  },
   "trust": {
     "fast": {
       "value": "~60 मिनट",
@@ -35,7 +40,8 @@
     "orderTitle": "WhatsApp या कॉल से ऑर्डर करें",
     "orderBody": "अपनी मटीरियल लिस्ट भेजें या कॉल करें — लगभग 60 मिनट में साइट पर डिलीवरी।",
     "orderMessage": "Hi, I want to order building materials from Chardeevari.",
-    "call": "कॉल करें"
+    "call": "कॉल करें",
+    "bulkLine": "थोक रेट: ज़्यादा लें, कम दाम →"
   },
   "search": {
     "placeholder": "मटीरियल खोजें..."
@@ -72,7 +78,8 @@
   },
   "rateLinks": {
     "title": "रांची में आज के बिल्डिंग मटीरियल रेट",
-    "brandsTitle": "ब्रांड के हिसाब से रेट"
+    "brandsTitle": "ब्रांड के हिसाब से रेट",
+    "mobileToggle": "आज के रेट और ब्रांड पेज"
   },
   "results": {
     "allMaterials": "रांची में बिल्डिंग मटीरियल – आज के रेट",

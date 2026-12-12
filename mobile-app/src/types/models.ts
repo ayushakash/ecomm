@@ -412,6 +412,8 @@ export interface PublicSettings {
   serviceAreasNote: string;
   minimumOrderValue: number;
   callOrderPhone: string;
+  /** Base 4 areas + areas with an approved partner; may be missing on older servers. */
+  servedAreas?: string[];
 }
 
 export type BannerCtaType = 'none' | 'products' | 'category' | 'product' | 'url' | 'whatsapp' | 'calculator';

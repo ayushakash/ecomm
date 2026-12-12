@@ -37,7 +37,8 @@ const Header = ({ navigation, user, isAuthenticated, cartCount }) => {
     staleTime: 10 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
-  const serviceAreasNote = publicSettings?.serviceAreasNote || `${SERVICE_AREAS.join(', ')} — 60-min delivery`;
+  const servedAreas = publicSettings?.servedAreas?.length ? publicSettings.servedAreas : SERVICE_AREAS;
+  const serviceAreasNote = [`${servedAreas.join(', ')} — 60-min delivery`, publicSettings?.serviceAreasNote].filter(Boolean).join(' · ');
 
   // Fetch available cities on component mount
   useEffect(() => {

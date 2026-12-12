@@ -3,8 +3,35 @@ const { body, validationResult } = require('express-validator');
 const AppSettings = require('../models/AppSettings');
 const { verifyToken, requireAdmin } = require('../middleware/auth');
 const { getPricingCalculator } = require('../utils/pricingUtils');
+const Area = require('../models/Area');
+const Merchant = require('../models/Merchant');
 
 const router = express.Router();
+
+const BASE_SERVED_AREAS = ['Kadru', 'Harmu', 'Ashok Nagar', 'Doranda'];
+const SERVED_AREAS_TTL_MS = 60 * 1000;
+let servedAreasCache = { at: 0, value: null };
+
+/** Base areas first, then every area with an approved/active, non-waitlisted partner (zone, displayOrder). */
+async function computeServedAreas() {
+  const areaIds = await Merchant.distinct('areaId', {
+    areaId: { $ne: null },
+    activeStatus: { $in: ['approved', 'active'] },
+    isActive: true,
+    waitlist: { $ne: true }
+  });
+  const areas = areaIds.length
+    ? Area.sortAreas(await Area.find({ _id: { $in: areaIds } }).select('name zone displayOrder').sort({ displayOrder: 1, name: 1 }).lean())
+    : [];
+  return [...new Set([...BASE_SERVED_AREAS, ...areas.map((a) => a.name)])];
+}
+
+async function getServedAreas() {
+  if (process.env.NODE_ENV === 'test') return computeServedAreas();
+  if (servedAreasCache.value && Date.now() - servedAreasCache.at < SERVED_AREAS_TTL_MS) return servedAreasCache.value;
+  servedAreasCache = { at: Date.now(), value: await computeServedAreas() };
+  return servedAreasCache.value;
+}
 
 /**
  * GET /api/settings/public
@@ -12,12 +39,16 @@ const router = express.Router();
  */
 router.get('/public', async (req, res) => {
   try {
-    const settings = await AppSettings.findOne().select('bulkOrderPhone serviceAreasNote minimumOrderValue callOrderPhone').lean();
+    const [settings, servedAreas] = await Promise.all([
+      AppSettings.findOne().select('bulkOrderPhone serviceAreasNote minimumOrderValue callOrderPhone').lean(),
+      getServedAreas()
+    ]);
     res.json({
       bulkOrderPhone: settings?.bulkOrderPhone || '',
       serviceAreasNote: settings?.serviceAreasNote || '',
       minimumOrderValue: settings?.minimumOrderValue ?? 0,
-      callOrderPhone: settings?.callOrderPhone || ''
+      callOrderPhone: settings?.callOrderPhone || '',
+      servedAreas
     });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });

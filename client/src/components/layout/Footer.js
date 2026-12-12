@@ -100,6 +100,16 @@ const Footer = ({ cartCount = 0 }) => {
       <p className="max-w-7xl mx-auto mt-6 pt-4 border-t border-gray-100 text-xs text-gray-500">{t('footer.area')}</p>
     </footer>
 
+    {/* Phones: the site footer is hidden, so keep the legal/contact pages one tap away.
+        Bottom padding clears the fixed tab nav (h-16). */}
+    <nav aria-label={t('footer.companyTitle')} className="md:hidden px-4 pt-3 pb-20 text-center text-xs text-gray-500">
+      <Link to="/privacy-policy" className="hover:text-brand-600">{t('nav.privacyPolicy')}</Link>
+      {' · '}
+      <Link to="/contact" className="hover:text-brand-600">{t('nav.contactUs')}</Link>
+      {' · '}
+      <Link to="/about" className="hover:text-brand-600">{t('nav.aboutUs')}</Link>
+    </nav>
+
     <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 z-40 md:hidden">
       <div className="flex justify-around items-center h-16 max-w-7xl mx-auto w-full">
         {navItems.map((item) => {
