@@ -47,6 +47,11 @@ const addressSchema = new mongoose.Schema({
     trim: true,
     maxlength: [100, 'Landmark cannot exceed 100 characters']
   },
+  // Ranchi delivery area (models/Area) for area-wise pricing; optional
+  areaId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Area'
+  },
   area: {
     type: String,
     required: [true, 'Area is required'],

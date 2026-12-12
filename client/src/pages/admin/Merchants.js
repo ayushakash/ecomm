@@ -1,10 +1,33 @@
 import React, { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { merchantAPI } from "../../services/api";
+import { merchantAPI, areaAPI } from "../../services/api";
 import { useAuth } from "../../contexts/AuthContext";
 import DataTable from "../../components/commonComponents/dataTable";
 import { toast } from "react-hot-toast";
+
+const GROUP_LABELS = { cement_tmt: "Cement & TMT", sand_gitti_bricks: "Sand, Gitti & Bricks" };
+
+// Area (+ zone), partner seat groups and waitlist flag for the admin's approve decision
+const MerchantAreaCell = ({ merchant }) => {
+  const { data } = useQuery({ queryKey: ["areas"], queryFn: () => areaAPI.list() });
+  const area = merchant.areaId && (data?.areas || []).find((a) => String(a._id) === String(merchant.areaId?._id || merchant.areaId));
+  return (
+    <div className="text-sm text-gray-700">
+      <span>{merchant.area || "-"}</span>
+      {area && <span className="ml-1 text-xs text-gray-500">({area.zone})</span>}
+      {!merchant.areaId && <span className="ml-1 text-xs text-gray-400">· citywide</span>}
+      {merchant.materialGroups?.length > 0 && (
+        <div className="text-xs text-gray-500">{merchant.materialGroups.map((g) => GROUP_LABELS[g] || g).join(", ")}</div>
+      )}
+      {merchant.waitlist && (
+        <span className="mt-0.5 inline-flex px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800">
+          Waitlist — seat taken
+        </span>
+      )}
+    </div>
+  );
+};
 
 const Merchants = () => {
   const queryClient = useQueryClient();
@@ -86,9 +109,7 @@ const Merchants = () => {
       {
         header: "Area",
         accessorKey: "area",
-        cell: (info) => (
-          <span className="text-gray-700">{info.getValue() || '-'}</span>
-        ),
+        cell: (info) => <MerchantAreaCell merchant={info.row.original} />,
       },
       {
         header: "Business Type",
@@ -244,7 +265,7 @@ const Merchants = () => {
                 {/* Area */}
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-gray-600">Area</span>
-                  <span className="text-sm font-medium text-gray-900">{merchant.area || '-'}</span>
+                  <MerchantAreaCell merchant={merchant} />
                 </div>
 
                 {/* Business Type */}

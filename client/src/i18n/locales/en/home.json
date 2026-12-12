@@ -86,7 +86,9 @@
     "tryAddress": "Try a Different Address",
     "selectCity": "Select a Different City",
     "noProductsTitle": "No products found",
-    "noProductsText": "No products available in this category"
+    "noProductsText": "No products available in this category",
+    "notInAreaTitle": "Not available in {{area}} yet",
+    "notInAreaText": "This material isn't available in your area yet — coming soon"
   },
   "addressModal": {
     "title": "Select Delivery Address",

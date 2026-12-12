@@ -67,6 +67,7 @@ export default function ProductsScreen({ navigation, route }: MainTabScreenProps
     isLoadingMerchants,
     locationInfo,
     refreshMerchants,
+    selectedArea,
   } = useLocation();
   const { detecting, detect } = useDetectLocation();
   const { data: categories, isLoading: categoriesLoading } = useCategories();
@@ -366,6 +367,14 @@ export default function ProductsScreen({ navigation, route }: MainTabScreenProps
                   message={t('empty.loadErrorMessage')}
                   actionLabel={t('empty.retry')}
                   onAction={() => feed.retry()}
+                  fill={false}
+                />
+              ) : selectedArea && !selectedCategory && !priceActive ? (
+                // Nothing is sold in the customer's area yet
+                <EmptyState
+                  icon="location-outline"
+                  title={t('empty.notInAreaTitle', { area: selectedArea.name })}
+                  message={t('empty.notInAreaMessage')}
                   fill={false}
                 />
               ) : (

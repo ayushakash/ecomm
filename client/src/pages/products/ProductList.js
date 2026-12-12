@@ -187,7 +187,7 @@ const ProductList = () => {
     selectedAddress, merchantIds,
     selectedCity, cityMerchantIds,
     isLoadingMerchants, locationInfo,
-    fetchMerchantsByCity, requestLocationPermission, clearSelectedCity,
+    fetchMerchantsByCity, requestLocationPermission, clearSelectedCity, areaId, area,
   } = useLocation();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -207,7 +207,7 @@ const ProductList = () => {
   const effectiveMerchantIds = merchantIds.length > 0 ? merchantIds : cityMerchantIds;
 
   const { data: productList, isLoading, error } = useQuery({
-    queryKey: ['products', searchTerm, selectedCategory, priceRange, effectiveMerchantIds],
+    queryKey: ['products', searchTerm, selectedCategory, priceRange, effectiveMerchantIds, areaId],
     queryFn: () => productAPI.getProducts({
       search: searchTerm,
       category: selectedCategory,
@@ -215,6 +215,7 @@ const ProductList = () => {
       maxPrice: priceRange.max,
       merchantIds: effectiveMerchantIds.length > 0 ? effectiveMerchantIds : undefined,
       limit: 100,
+      ...(areaId ? { areaId } : {}),
     }),
     enabled: effectiveMerchantIds.length > 0,
   });
@@ -539,11 +540,20 @@ const ProductList = () => {
 
       {/* Products Grid */}
       {productList?.products?.length === 0 ? (
-        <div className="text-center py-12">
-          <FunnelIcon className="mx-auto h-12 w-12 text-gray-400" />
-          <h3 className="mt-2 text-sm font-medium text-gray-900">{t('list.empty.title')}</h3>
-          <p className="mt-1 text-sm text-gray-500">{t('list.empty.subtitle')}</p>
-        </div>
+        // With an area and no filters, nothing is sold in that area yet
+        areaId && !searchTerm && !selectedCategory && !priceRange.min && !priceRange.max ? (
+          <div className="text-center py-12" data-testid="area-empty">
+            <span className="text-3xl">📍</span>
+            <h3 className="mt-2 text-sm font-medium text-gray-900">{t('list.empty.notInAreaTitle', { area: area?.name || '' })}</h3>
+            <p className="mt-1 text-sm text-gray-500">{t('list.empty.notInArea')}</p>
+          </div>
+        ) : (
+          <div className="text-center py-12">
+            <FunnelIcon className="mx-auto h-12 w-12 text-gray-400" />
+            <h3 className="mt-2 text-sm font-medium text-gray-900">{t('list.empty.title')}</h3>
+            <p className="mt-1 text-sm text-gray-500">{t('list.empty.subtitle')}</p>
+          </div>
+        )
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {getSortedProducts(productList?.products)?.map((product, index) => (

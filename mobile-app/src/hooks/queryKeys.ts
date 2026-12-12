@@ -12,10 +12,11 @@ export const queryKeys = {
   productsAll: ['products'] as const,
   products: (query: ProductQuery) => ['products', query] as const,
   productsInfinite: (query: Omit<ProductQuery, 'page'>) => ['products', 'infinite', query] as const,
-  product: (id: string) => ['product', id] as const,
+  /** areaId omitted ⇒ default prices (same key as before areas existed). */
+  product: (id: string, areaId?: string) => (areaId ? (['product', id, areaId] as const) : (['product', id] as const)),
   /** userId: totals include the per-customer app first-order discount, so guest/user prices differ. */
-  cartTotals: (items: CartTotalsItemInput[], addressId?: string | null, userId?: string | null) =>
-    ['cart-pricing', items, addressId ?? null, userId ?? null] as const,
+  cartTotals: (items: CartTotalsItemInput[], addressId?: string | null, userId?: string | null, areaId?: string | null) =>
+    ['cart-pricing', items, addressId ?? null, userId ?? null, areaId ?? null] as const,
   ordersAll: ['orders'] as const,
   /** Under ['orders'] so placing an order (ordersAll invalidation) and logout refresh it. */
   appOffer: ['orders', 'app-offer'] as const,

@@ -37,7 +37,7 @@ const Checkout = () => {
   // Bulk tiers count all sizes of a product together
   const groupQty = groupQuantities(cart);
   const { user, setUser, sendLinkPhoneOTP, linkPhone } = useAuth();
-  const { selectedAddress: contextSelectedAddress, merchantIds, setSelectedAddress: setContextAddress } = useLocation();
+  const { selectedAddress: contextSelectedAddress, merchantIds, setSelectedAddress: setContextAddress, areaId: contextAreaId } = useLocation();
   
   const [formData, setFormData] = useState({
     customerName: user?.name || '',
@@ -52,6 +52,9 @@ const Checkout = () => {
   const [showLocationStep, setShowLocationStep] = useState(false);
   const [gettingLocation, setGettingLocation] = useState(false);
   const [selectedAddress, setSelectedAddress] = useState(null);
+  // Context area belongs to the context address; for any other address the
+  // server derives the area from addressId. Unresolved ⇒ default prices.
+  const areaId = !selectedAddress || selectedAddress._id === contextSelectedAddress?._id ? contextAreaId : null;
   const [showAddressSelection, setShowAddressSelection] = useState(false);
   const [showAddAddressForm, setShowAddAddressForm] = useState(false);
   const [requireGSTBill, setRequireGSTBill] = useState(false);
@@ -77,8 +80,8 @@ const Checkout = () => {
 
   // Get dynamic pricing from backend using new endpoint
   const { data: pricingData, isLoading: pricingLoading } = useQuery({
-    queryKey: ['checkout-pricing', cartItems, selectedAddress?._id],
-    queryFn: () => orderAPI.calculateCartTotals(cartItems, formData.customerArea, selectedAddress?._id),
+    queryKey: ['checkout-pricing', cartItems, selectedAddress?._id, areaId],
+    queryFn: () => orderAPI.calculateCartTotals(cartItems, formData.customerArea, selectedAddress?._id, areaId),
     enabled: cart.length > 0
   });
 
@@ -359,6 +362,7 @@ const Checkout = () => {
       deliveryInstructions: formData.deliveryInstructions,
       deliveryLocation: deliveryLocation || null,
       addressId: selectedAddress._id,
+      ...(areaId ? { areaId } : {}),
       requireGSTBill: requireGSTBill,
       items: cart.map(item => ({
         productId: item._id,

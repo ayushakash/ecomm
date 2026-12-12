@@ -6,7 +6,9 @@ const Merchant = require('../models/Merchant');
 const Address = require('../models/Address');
 const { verifyToken, requireCustomer, requireMerchant, requireMerchantOrAdmin, requireAdmin, optionalAuth } = require('../middleware/auth');
 const MerchantProduct = require('../models/MerchantProduct');
-const { getPricingCalculator, applyBulkTier, combinedQuantities } = require('../utils/pricingUtils');
+const { getPricingCalculator, applyBulkTier, combinedQuantities, resolveAreaPrice, resolvePricingAreaId } = require('../utils/pricingUtils');
+const { planAreaRouting } = require('../utils/areaRouting');
+const { isProductAvailable } = require('../utils/productAvailability');
 const OrderLogService = require('../services/OrderLogService');
 const AbandonedCartService = require('../services/AbandonedCartService');
 const EmailService = require('../services/EmailService');
@@ -40,25 +42,25 @@ router.post('/calculate-cart-totals', [
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
-    const { items, customerArea, addressId } = req.body;
+    const { items, customerArea, addressId, areaId: requestedAreaId } = req.body;
 
     // Get pricing calculator with current settings
     const pricingCalculator = await getPricingCalculator();
 
     // Get cityId from address for city-specific pricing
     let cityId = null;
-    if (addressId && req.user) {
-      const address = await Address.findById(addressId);
-      if (address && address.city) {
-        const CityMaster = require('../models/CityMaster');
-        const cityMaster = await CityMaster.findOne({
-          cityName: { $regex: new RegExp(`^${address.city}$`, 'i') }
-        });
-        if (cityMaster) {
-          cityId = cityMaster._id.toString();
-        }
+    const address = addressId && req.user ? await Address.findById(addressId) : null;
+    if (address && address.city) {
+      const CityMaster = require('../models/CityMaster');
+      const cityMaster = await CityMaster.findOne({
+        cityName: { $regex: new RegExp(`^${address.city}$`, 'i') }
+      });
+      if (cityMaster) {
+        cityId = cityMaster._id.toString();
       }
     }
+    // Area for area-wise pricing: delivery address's area, else the client's areaId; none ⇒ default prices
+    const areaId = await resolvePricingAreaId({ address, areaId: requestedAreaId });
 
     const cartItems = [];
     const MerchantProduct = require('../models/MerchantProduct');
@@ -70,6 +72,9 @@ router.post('/calculate-cart-totals', [
       const product = await Product.findById(item.productId).populate('category', 'name');
       if (!product) return res.status(400).json({ message: `Product ${item.productId} not found` });
       if (!product.enabled) return res.status(400).json({ message: `Product ${product.name} is not available` });
+      if (areaId && !(await isProductAvailable(product._id, areaId))) {
+        return res.status(400).json({ message: `${product.name} is not available in your delivery area`, notInArea: true, productId: String(product._id) });
+      }
 
       // Get base price — variant price takes priority for variant products
       let basePrice = product.price;
@@ -87,6 +92,8 @@ router.post('/calculate-cart-totals', [
           basePrice = cityPrice.price;
         }
       }
+      // Area price (if set for this area) overrides variant/city price
+      basePrice = resolveAreaPrice(product, areaId, item.variantLabel, basePrice);
 
       // Bulk tier (per product mode) off the resolved price (before merchant cap / GST)
       const tierQty = bulkQty.get(String(item.productId));
@@ -131,7 +138,7 @@ router.post('/calculate-cart-totals', [
       const toDisplay = (p) => pricingCalculator.calculateDisplayPriceWithGST(p, gstRate, gstType);
       const listDisplayPrice = item.variantLabel
         ? toDisplay(listPrice)
-        : await pricingCalculator.getDisplayPrice(product, cityId);
+        : await pricingCalculator.getDisplayPrice(product, cityId, areaId);
       const displayBulk = applyBulkTier(product, listDisplayPrice, tierQty, item.variantLabel, toDisplay);
       const displayPrice = displayBulk.unitPrice;
 
@@ -230,7 +237,7 @@ router.post('/', [
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
-    const { items, customerPhone, customerAddress, customerArea, paymentMethod = 'cod', deliveryInstructions, deliveryLocation, addressId, deliveryAddressDetails } = req.body;
+    const { items, customerPhone, customerAddress, customerArea, paymentMethod = 'cod', deliveryInstructions, deliveryLocation, addressId, deliveryAddressDetails, areaId: requestedAreaId } = req.body;
 
     console.log('Received order data:', {
       customerPhone,
@@ -247,19 +254,23 @@ router.post('/', [
 
     // Get cityId from address for city-specific pricing
     let cityId = null;
-    if (addressId) {
-      const address = await Address.findById(addressId);
-      if (address && address.city) {
-        // Try to find matching city in CityMaster
-        const CityMaster = require('../models/CityMaster');
-        const cityMaster = await CityMaster.findOne({
-          cityName: { $regex: new RegExp(`^${address.city}$`, 'i') }
-        });
-        if (cityMaster) {
-          cityId = cityMaster._id.toString();
-        }
+    const pricingAddress = addressId ? await Address.findById(addressId) : null;
+    if (pricingAddress && pricingAddress.city) {
+      // Try to find matching city in CityMaster
+      const CityMaster = require('../models/CityMaster');
+      const cityMaster = await CityMaster.findOne({
+        cityName: { $regex: new RegExp(`^${pricingAddress.city}$`, 'i') }
+      });
+      if (cityMaster) {
+        cityId = cityMaster._id.toString();
       }
     }
+    // Area for area-wise pricing and partner routing: delivery address's area, else the client's areaId
+    const areaId = await resolvePricingAreaId({
+      address: pricingAddress || deliveryAddressDetails || null,
+      areaId: requestedAreaId
+    });
+    const routingLines = [];
 
     const orderItems = [];
     let totalWeight = 0;
@@ -271,6 +282,9 @@ router.post('/', [
       const product = await Product.findById(item.productId).populate('category', 'name');
       if (!product) return res.status(400).json({ message: `Product ${item.productId} not found` });
       if (!product.enabled) return res.status(400).json({ message: `Product ${product.name} is not available` });
+      if (areaId && !(await isProductAvailable(product._id, areaId))) {
+        return res.status(400).json({ message: `${product.name} is not available in your delivery area`, notInArea: true, productId: String(product._id) });
+      }
 
       // Check total available stock using centralized validation
       const totalStock = await pricingCalculator.getTotalStock(item.productId);
@@ -317,6 +331,9 @@ router.post('/', [
         }
       }
 
+      // Area price (if set for this area) overrides variant/city/display-mode price
+      basePrice = resolveAreaPrice(product, areaId, item.variantLabel, basePrice);
+
       // Bulk tier (per product mode) off the resolved price (before merchant cap / GST)
       const tierQty = bulkQty.get(String(item.productId));
       const bulk = applyBulkTier(product, basePrice, tierQty, item.variantLabel);
@@ -361,7 +378,7 @@ router.post('/', [
       const toDisplay = (p) => pricingCalculator.calculateDisplayPriceWithGST(p, gstRate, product.gstType || 'exclusive');
       const listDisplayPrice = item.variantLabel
         ? toDisplay(listPrice)
-        : await pricingCalculator.getDisplayPrice(product, cityId);
+        : await pricingCalculator.getDisplayPrice(product, cityId, areaId);
       const displayBulk = applyBulkTier(product, listDisplayPrice, tierQty, item.variantLabel, toDisplay);
       const displayPrice = displayBulk.unitPrice;
 
@@ -401,6 +418,7 @@ router.post('/', [
         assignedMerchantId: null, // assigned later
         itemStatus: 'pending'
       });
+      routingLines.push({ product, variantLabel: item.variantLabel || null, quantity: item.quantity });
 
       totalWeight += (product.weight || 0) * item.quantity;
     }
@@ -540,6 +558,10 @@ router.post('/', [
       };
     }
 
+    // Route each line to the area partner (else a same-zone partner); unrouted lines stay in the claim pool
+    const routingPlan = await planAreaRouting(areaId, routingLines);
+    orderItems.forEach((item, i) => { item.routing = routingPlan[i].routing; });
+
     const order = new Order({
       orderNumber,
       customerId: req.user._id,
@@ -568,6 +590,26 @@ router.post('/', [
 
     await order.save();
 
+    // Auto-assign routed lines through the normal assignment (stock, merchant price lock, payout)
+    let placedOrder = order;
+    const autoAssigned = [];
+    for (let i = 0; i < routingPlan.length; i++) {
+      const { merchant } = routingPlan[i];
+      if (!merchant) continue;
+      const itemId = order.items[i]._id;
+      try {
+        placedOrder = await assignMerchantToItem(order._id, itemId, merchant._id, { validateMerchant: true });
+        autoAssigned.push({ itemId, merchantId: merchant._id, merchantName: merchant.businessName || merchant.name, routing: routingPlan[i].routing });
+      } catch (assignError) {
+        console.warn(`Area routing: could not assign item ${itemId} to ${merchant._id}: ${assignError.message}`);
+        placedOrder = await Order.findOneAndUpdate(
+          { _id: order._id, 'items._id': itemId },
+          { $set: { 'items.$.routing': 'unassigned' } },
+          { new: true }
+        );
+      }
+    }
+
     console.log(`✅ Order ${order.orderNumber} saved with ${order.items.length} item(s):`);
     order.items.forEach((item, i) => {
       console.log(`   [${i+1}] ${item.productName} | variantLabel: ${item.variantLabel || 'none'} | qty: ${item.quantity} | price: ₹${item.unitPrice}`);
@@ -577,7 +619,7 @@ router.post('/', [
     // Send immediate response with cleaned order (but preserve internal data in DB)
     res.status(201).json({
       message: 'Order placed successfully',
-      order: cleanOrderResponse(order),
+      order: cleanOrderResponse(placedOrder),
       // Include pricing breakdown in response for order confirmation
       pricingBreakdown: { ...totals, appFirstOrderDiscount, totalAmount }
     });
@@ -611,6 +653,25 @@ router.post('/', [
             }
           }
         );
+
+        // Same assignment event as a manual assign, once per auto-routed line
+        for (const assigned of autoAssigned) {
+          await OrderLogService.logOrderEvent(
+            'order_assigned',
+            placedOrder,
+            { userType: 'system', userName: `Area routing (${assigned.routing})`, merchantName: assigned.merchantName },
+            req,
+            {
+              previousStatus: 'pending',
+              metadata: {
+                merchantId: assigned.merchantId,
+                itemId: assigned.itemId,
+                assignedBy: 'area-routing',
+                routing: assigned.routing
+              }
+            }
+          );
+        }
 
         // Background abandoned cart conversion
         await AbandonedCartService.markAsConverted(req.user._id, order._id);

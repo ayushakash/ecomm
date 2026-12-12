@@ -9,7 +9,7 @@ import MerchantOrderDetailsModal from "../../components/modals/MerchantOrderDeta
 const Orders = () => {
   const queryClient = useQueryClient();
   const location = useLocation();
-  const [tab, setTab] = useState("new"); // "new" or "my" - default to new orders
+  const [tab, setTab] = useState("my"); // "my" (assigned to me, incl. auto-routed) or "new" (open pool)
   const [expandedOrder, setExpandedOrder] = useState(null); // Track which order is expanded
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [selectedOrderForDetails, setSelectedOrderForDetails] = useState(null);
@@ -279,20 +279,20 @@ const Orders = () => {
         {/* Tabs */}
         <div className="flex gap-2">
           <button
-            onClick={() => setTab("new")}
-            className={`px-4 py-2 rounded ${
-              tab === "new" ? "bg-blue-600 text-white" : "bg-gray-200"
-            }`}
-          >
-            New Orders
-          </button>
-          <button
             onClick={() => setTab("my")}
             className={`px-4 py-2 rounded ${
               tab === "my" ? "bg-blue-600 text-white" : "bg-gray-200"
             }`}
           >
             My Orders
+          </button>
+          <button
+            onClick={() => setTab("new")}
+            className={`px-4 py-2 rounded ${
+              tab === "new" ? "bg-blue-600 text-white" : "bg-gray-200"
+            }`}
+          >
+            New Orders
           </button>
         </div>
       </div>

@@ -55,6 +55,26 @@ export interface BulkTier {
   variantPrices?: { label: string; price: number }[];
 }
 
+export type AreaZone = 'Central' | 'North' | 'East' | 'South/West' | 'Outskirts';
+
+/** Ranchi delivery area (GET /areas). Prices may be overridden per area. */
+export interface Area {
+  _id: string;
+  name: string;
+  zone: AreaZone;
+  center?: { lat: number; lng: number };
+  radiusKm?: number;
+  pincodes?: string[];
+}
+
+/** Per-area price override; missing entry/field ⇒ default price. */
+export interface AreaPricing {
+  areaId: string;
+  price?: number;
+  variantPrices?: { label: string; price: number }[];
+  isAvailable?: boolean;
+}
+
 export interface Product {
   _id: string;
   name: string;
@@ -89,6 +109,8 @@ export interface Product {
   totalStock?: number;
   stock?: number;
   rating?: number;
+  /** Per-area overrides; `price`/variant prices are already resolved for the requested areaId. */
+  areaPricing?: AreaPricing[];
   reviewCount?: number;
   createdAt?: string;
 }
@@ -111,6 +133,8 @@ export interface ProductQuery {
   maxPrice?: number;
   /** Server sort. Web sorts price-low/price-high client-side on the fetched page. */
   sortBy?: 'name' | 'price' | 'latest';
+  /** Delivery area (LocationContext.areaId); omitted ⇒ default prices. */
+  areaId?: string;
   cityId?: string;
 }
 
@@ -132,6 +156,7 @@ export interface Address {
   coordinates?: Partial<Coordinates>;
   isDefault?: boolean;
   addressType?: AddressType;
+  areaId?: string;
   deliveryInstructions?: string;
   createdAt?: string;
 }
@@ -333,6 +358,7 @@ export interface CreateOrderInput {
   deliveryInstructions?: string;
   deliveryLocation?: { coordinates: [number, number]; address?: unknown; isCurrentLocation?: boolean } | null;
   addressId: string;
+  areaId?: string;
   requireGSTBill?: boolean;
   items: CreateOrderItemInput[];
   subtotal: number;

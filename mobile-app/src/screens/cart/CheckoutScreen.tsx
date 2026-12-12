@@ -34,7 +34,7 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
   const queryClient = useQueryClient();
   const { cart, cartCity, clearCart, isHydrated } = useCart();
   const { user, needsPhone } = useAuth();
-  const { addresses, merchantIds, fetchAddresses, setSelectedAddress: setContextAddress } = useLocation();
+  const { addresses, merchantIds, areaId, fetchAddresses, setSelectedAddress: setContextAddress } = useLocation();
 
   const [selectedAddress, setSelectedAddress] = useState<Address | null>(null);
   const [addressesLoading, setAddressesLoading] = useState(addresses.length === 0);
@@ -182,6 +182,7 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
       // Web keeps a deliveryLocation state but no UI ever sets it; the server uses the address.
       deliveryLocation: null,
       addressId: selectedAddress._id,
+      areaId: selectedAddress.areaId || areaId,
       requireGSTBill,
       items: cart.map((item) => ({
         productId: item._id,

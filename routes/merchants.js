@@ -8,6 +8,33 @@ const MerchantProduct = require('../models/MerchantProduct');
 const AppSettings = require('../models/AppSettings');
 const { findNearbyMerchants, getCityQuery } = require('../utils/locationUtils');
 const mongoose = require('mongoose');
+const Area = require('../models/Area');
+
+// Optional Ranchi area + material groups on partner updates ('' / null clears the area)
+const areaSeatValidators = [
+  body('areaId').optional({ values: 'null' })
+    .custom((value) => value === '' || mongoose.Types.ObjectId.isValid(value)).withMessage('Invalid area'),
+  body('materialGroups').optional().isArray().withMessage('Material groups must be a list'),
+  body('materialGroups.*').isIn(Merchant.MATERIAL_GROUPS).withMessage('Unknown material group'),
+];
+
+/**
+ * Apply areaId/materialGroups from a request body. A pending partner's waitlist flag is recomputed
+ * when either changes. Returns an error message for an unknown area (nothing applied), else null.
+ */
+async function applyAreaSeat(merchant, { areaId, materialGroups }) {
+  if (areaId) {
+    if (!(await Area.exists({ _id: areaId }))) return 'Unknown area';
+    merchant.areaId = areaId;
+  } else if (areaId !== undefined) {
+    merchant.areaId = undefined;
+  }
+  if (materialGroups !== undefined) merchant.materialGroups = [...new Set(materialGroups)];
+  if ((areaId !== undefined || materialGroups !== undefined) && merchant.activeStatus === 'pending') {
+    await merchant.refreshAreaWaitlist();
+  }
+  return null;
+}
 
 const router = express.Router();
 
@@ -224,6 +251,7 @@ router.get('/', optionalAuth, async (req, res) => {
 
     const filter = {};
     if (area) filter.area = { $regex: area, $options: 'i' };
+    if (req.query.areaId && mongoose.Types.ObjectId.isValid(req.query.areaId)) filter.areaId = req.query.areaId;
     if (city) filter.city = getCityQuery(city);
     if (state) filter.state = { $regex: new RegExp(`^${state}$`, 'i') };
     if (status) filter.activeStatus = status;
@@ -337,7 +365,8 @@ router.put('/profile', [
   body('phone').optional().trim().notEmpty().withMessage('Phone number cannot be empty'),
   body('email').optional().isEmail().normalizeEmail().withMessage('Valid email is required'),
   body('address').optional().trim().notEmpty().withMessage('Address cannot be empty'),
-  body('businessType').optional().trim().notEmpty().withMessage('Business type cannot be empty')
+  body('businessType').optional().trim().notEmpty().withMessage('Business type cannot be empty'),
+  ...areaSeatValidators
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -357,6 +386,9 @@ router.put('/profile', [
         merchant[field] = req.body[field];
       }
     });
+
+    const areaError = await applyAreaSeat(merchant, req.body);
+    if (areaError) return res.status(400).json({ message: areaError });
 
     await merchant.save();
 
@@ -426,7 +458,9 @@ router.put('/:id', [
   body('city').optional().trim(),
   body('state').optional().trim(),
   body('address').optional().trim(),
-  body('pincode').optional().trim()
+  body('pincode').optional().trim(),
+  body('waitlist').optional().isBoolean().withMessage('Waitlist must be true or false').toBoolean(),
+  ...areaSeatValidators
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -439,13 +473,17 @@ router.put('/:id', [
       return res.status(404).json({ message: 'Merchant not found' });
     }
 
-    // Only location fields are editable here; city normalization runs in the pre-save hook.
+    // Location fields + area seat; city normalization runs in the pre-save hook.
     const allowedUpdates = ['area', 'city', 'state', 'address', 'pincode'];
     allowedUpdates.forEach((field) => {
       if (req.body[field] !== undefined) {
         merchant[field] = req.body[field];
       }
     });
+    const areaError = await applyAreaSeat(merchant, req.body);
+    if (areaError) return res.status(400).json({ message: areaError });
+    // Admin decides waitlisted partners
+    if (req.body.waitlist !== undefined) merchant.waitlist = req.body.waitlist;
 
     await merchant.save();
 

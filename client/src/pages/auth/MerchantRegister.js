@@ -1,9 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { reverseGeocode } from '../../services/geocodingService';
 import api from '../../services/api';
 import MapPickerModal from '../../components/map/MapPickerModal';
+import { getAreas, getAreaSeats, groupAreasByZone, toAreaList, MATERIAL_GROUPS } from '../../services/areaParams';
+
+const MATERIAL_GROUP_LABELS = {
+  cement_tmt: 'Cement & TMT',
+  sand_gitti_bricks: 'Sand, Gitti & Bricks'
+};
 
 const MerchantRegister = () => {
   const [step, setStep] = useState(1); // 1: Basic Info, 2: Business Details, 3: OTP Verification
@@ -26,6 +32,10 @@ const MerchantRegister = () => {
     state: '',
     pincode: '',
 
+    // Ranchi area (zone → area) and the material groups this shop sells
+    areaId: '',
+    materialGroups: [],
+
     // Location coordinates (will be filled via map/geolocation)
     latitude: '',
     longitude: '',
@@ -41,6 +51,37 @@ const MerchantRegister = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const navigate = useNavigate();
+  const [areas, setAreas] = useState([]);
+  const [seats, setSeats] = useState(null);
+
+  useEffect(() => {
+    getAreas()
+      .then(data => setAreas(toAreaList(data)))
+      .catch(error => console.error('Failed to load areas:', error));
+  }, []);
+
+  // Seat status per material group for the chosen area (hint only; a taken
+  // seat still registers, as a waitlisted pending merchant).
+  useEffect(() => {
+    setSeats(null);
+    if (!formData.areaId) return undefined;
+    let cancelled = false;
+    getAreaSeats(formData.areaId)
+      .then(data => { if (!cancelled) setSeats(data?.seats || null); })
+      .catch(() => { if (!cancelled) setSeats(null); });
+    return () => { cancelled = true; };
+  }, [formData.areaId]);
+
+  const selectedArea = areas.find(a => a._id === formData.areaId);
+
+  const toggleMaterialGroup = (group) => {
+    setFormData(prev => ({
+      ...prev,
+      materialGroups: prev.materialGroups.includes(group)
+        ? prev.materialGroups.filter(g => g !== group)
+        : [...prev.materialGroups, group]
+    }));
+  };
 
   const validateStep1 = () => {
     const newErrors = {};
@@ -198,8 +239,11 @@ const MerchantRegister = () => {
         city: formData.city.trim(),
         state: formData.state.trim(),
         pincode: formData.pincode.trim(),
-        latitude: formData.latitude ? parseFloat(formData.latitude) : 28.6139,
-        longitude: formData.longitude ? parseFloat(formData.longitude) : 77.2090,
+        ...(formData.areaId ? { areaId: formData.areaId } : {}),
+        ...(formData.materialGroups.length ? { materialGroups: formData.materialGroups } : {}),
+        // No pin dropped: the chosen Ranchi area's center, else the old placeholder point
+        latitude: formData.latitude ? parseFloat(formData.latitude) : (selectedArea?.center?.lat ?? 28.6139),
+        longitude: formData.longitude ? parseFloat(formData.longitude) : (selectedArea?.center?.lng ?? 77.2090),
         deliveryRadius: formData.deliveryRadius ? parseFloat(formData.deliveryRadius) : 5,
         otp: formData.otp.trim()
       };
@@ -213,7 +257,11 @@ const MerchantRegister = () => {
       localStorage.setItem('refreshToken', response.data.refreshToken);
       localStorage.setItem('user', JSON.stringify(response.data.user));
 
-      toast.success('Merchant registration successful! Please wait for admin approval.');
+      if (response.data.user?.waitlist) {
+        toast.success('Registration received! Is area ki seat bhar chuki hai — aap waitlist par hain, admin decide karenge.', { duration: 7000 });
+      } else {
+        toast.success('Merchant registration successful! Please wait for admin approval.');
+      }
 
       // Navigate to pending approval with user data
       navigate('/pending-approval', { state: { user: response.data.user } });
@@ -484,7 +532,76 @@ const MerchantRegister = () => {
           {errors.address && <p className="text-red-600 text-sm mt-1">{errors.address}</p>}
         </div>
 
+        {areas.length > 0 && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Ranchi Area
+                </label>
+                <select
+                  value={formData.areaId}
+                  onChange={(e) => {
+                    const area = areas.find(a => a._id === e.target.value);
+                    handleInputChange('areaId', e.target.value);
+                    if (area) {
+                      handleInputChange('area', area.name);
+                      if (!formData.city.trim()) handleInputChange('city', area.cityName || 'Ranchi');
+                      if (!formData.state.trim()) handleInputChange('state', 'Jharkhand');
+                    }
+                  }}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                >
+                  <option value="">Select area</option>
+                  {groupAreasByZone(areas).map(({ zone, areas: list }) => (
+                    <optgroup key={zone} label={zone}>
+                      {list.map(a => <option key={a._id} value={a._id}>{a.name}</option>)}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Zone
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={selectedArea ? selectedArea.zone : ''}
+                  placeholder="Select an area"
+                  className="w-full px-3 py-2 border border-gray-200 rounded-md bg-gray-50 text-gray-700"
+                />
+              </div>
+            </div>
+            <div>
+              <span className="block text-sm font-medium text-gray-700 mb-1">Materials you sell</span>
+              <div className="space-y-2">
+                {MATERIAL_GROUPS.map(group => {
+                  const taken = seats?.[group]?.taken;
+                  return (
+                    <label key={group} className="flex items-center gap-2 text-sm text-gray-800">
+                      <input
+                        type="checkbox"
+                        checked={formData.materialGroups.includes(group)}
+                        onChange={() => toggleMaterialGroup(group)}
+                        className="h-4 w-4 text-primary-600 border-gray-300 rounded"
+                      />
+                      <span>{MATERIAL_GROUP_LABELS[group]}</span>
+                      {seats && typeof taken === 'boolean' && (
+                        <span className={`text-xs ${taken ? 'text-amber-700' : 'text-green-700'}`}>
+                          {taken ? 'Seat bhar chuki hai — waitlist' : 'Seat khali hai'}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {!formData.areaId && (
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
               Area *
@@ -500,6 +617,7 @@ const MerchantRegister = () => {
             />
             {errors.area && <p className="text-red-600 text-sm mt-1">{errors.area}</p>}
           </div>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">

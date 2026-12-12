@@ -46,7 +46,9 @@
     "noProducts": "No products found",
     "noProductsCategory": "No products available in this category",
     "adjustFilters": "Try adjusting your filters.",
-    "clearFilters": "Clear filters"
+    "clearFilters": "Clear filters",
+    "notInAreaTitle": "Not available in {{area}} yet",
+    "notInAreaMessage": "This material isn't available in your area yet — coming soon"
   },
   "trust": {
     "years": "25+",

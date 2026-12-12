@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "react-hot-toast";
 import DataTable from "../../components/commonComponents/dataTable";
-import { productAPI } from "../../services/api";
+import { productAPI, areaAPI } from "../../services/api";
 import ConfirmDeleteButton from "../../components/products/ConfirmDeleteButton";
 import ExcelImportExport from "../../components/products/ExcelImportExport";
 import axios from "axios";
@@ -293,6 +293,184 @@ const BulkPriceEditor = ({ formData, setFormData }) => {
   );
 };
 
+// API area price → editable row ({ areaId, price, variantPrices: {label: price}, isAvailable })
+const areaPriceToRow = (ap) => ({
+  areaId: String(ap.areaId?._id || ap.areaId),
+  price: ap.price ?? '',
+  variantPrices: Object.fromEntries((ap.variantPrices || []).map((vp) => [vp.label, vp.price])),
+  isAvailable: ap.isAvailable !== false,
+});
+
+// Area price rows → API list; products with sizes send size prices, others one price. Returns { error } when invalid
+const normalizeAreaPricing = (rows = [], variants = [], areaName = (id) => id) => {
+  const labels = variants.map((v) => v.label).filter(Boolean);
+  const areaPricing = [];
+  for (const row of rows) {
+    const name = areaName(row.areaId);
+    // Not sold in this area: prices are optional (kept if entered)
+    const isAvailable = row.isAvailable !== false;
+    if (labels.length) {
+      const variantPrices = [];
+      for (const label of labels.filter((l) => !isBlank(row.variantPrices?.[l]))) {
+        const price = Number(row.variantPrices[label]);
+        if (!Number.isFinite(price) || price < 0) return { error: `Price for ${name}: ${label} price must be 0 or more` };
+        variantPrices.push({ label, price });
+      }
+      if (isAvailable && !variantPrices.length) return { error: `Price for ${name}: enter at least one size price or remove the area` };
+      areaPricing.push({ areaId: row.areaId, variantPrices, isAvailable });
+    } else if (!isAvailable && isBlank(row.price)) {
+      areaPricing.push({ areaId: row.areaId, isAvailable });
+    } else {
+      const price = Number(row.price);
+      if (isBlank(row.price) || !Number.isFinite(price) || price < 0) return { error: `Price for ${name}: enter a price of 0 or more` };
+      areaPricing.push({ areaId: row.areaId, price, isAvailable });
+    }
+  }
+  return { areaPricing };
+};
+
+const ZONE_ORDER = ['Central', 'North', 'East', 'South/West', 'Outskirts'];
+
+// "Price by area" editor: All Ranchi default (the prices above) + per-area overrides
+const AreaPriceEditor = ({ formData, setFormData }) => {
+  const { data: areaData } = useQuery({ queryKey: ["areas"], queryFn: () => areaAPI.list() });
+  const areas = areaData?.areas || [];
+  const [picking, setPicking] = useState('');
+  const rows = formData.areaPricing || [];
+  const sizes = formData.variants.filter((v) => v.label);
+  const unitLabel = formData.unit ? `/${formData.unit}` : '';
+  const byId = Object.fromEntries(areas.map((a) => [String(a._id), a]));
+  const used = new Set(rows.map((r) => r.areaId));
+  const zones = ZONE_ORDER.map((zone) => ({ zone, areas: areas.filter((a) => a.zone === zone && !used.has(String(a._id))) }))
+    .filter((z) => z.areas.length);
+
+  const addArea = (areaId) => {
+    if (!areaId) return;
+    setFormData((f) => ({ ...f, areaPricing: [...(f.areaPricing || []), { areaId, price: '', variantPrices: {}, isAvailable: true }] }));
+    setPicking('');
+  };
+  const removeArea = (areaId) => setFormData((f) => ({ ...f, areaPricing: f.areaPricing.filter((r) => r.areaId !== areaId) }));
+  const updateArea = (areaId, patch) =>
+    setFormData((f) => ({ ...f, areaPricing: f.areaPricing.map((r) => (r.areaId === areaId ? { ...r, ...patch } : r)) }));
+
+  const defaultText = sizes.length
+    ? sizes.map((v) => `${v.label} ₹${Number(v.price) || 0}`).join(' · ')
+    : `₹${Number(formData.price) || 0}${unitLabel}`;
+
+  return (
+    <div className="border border-gray-200 rounded-lg p-4">
+      <label className="block text-sm font-semibold text-gray-800">Price by area</label>
+      <p className="text-xs text-gray-500 mt-0.5 mb-3">
+        Areas without their own price use the default. Bulk price applies on top of the area price.
+        Untick "Available here" to hide this product from customers in that area.
+      </p>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-gray-50 px-3 py-2 text-sm">
+        <span className="font-medium text-gray-800">All Ranchi (default)</span>
+        <span className="text-gray-600">= the main {sizes.length ? 'size prices' : 'price'} above: {defaultText}</span>
+      </div>
+
+      {rows.map((row) => {
+        const area = byId[row.areaId];
+        return (
+          <div key={row.areaId} className="mt-2 rounded-md border border-gray-200 px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-sm">
+                <span className="font-medium text-gray-900">{area?.name || 'Unknown area'}</span>
+                {area && <span className="ml-2 text-xs text-gray-500">{area.zone}</span>}
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="flex items-center gap-1 text-xs text-gray-700 whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={row.isAvailable !== false}
+                    onChange={(e) => updateArea(row.areaId, { isAvailable: e.target.checked })}
+                    aria-label={`Available in ${area?.name || 'area'}`}
+                  />
+                  Available here
+                </label>
+                {!sizes.length && (
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder={String(Number(formData.price) || 0)}
+                    aria-label={`Price in ${area?.name || 'area'}`}
+                    value={isBlank(row.price) ? '' : String(row.price)}
+                    onChange={(e) => updateArea(row.areaId, { price: decimalOnly(e.target.value) })}
+                    disabled={row.isAvailable === false}
+                    className={`${tierInputClass} w-28 disabled:bg-gray-100`}
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeArea(row.areaId)}
+                  title="Remove area price"
+                  className="text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg p-1.5 transition-colors"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            {row.isAvailable === false && (
+              <p className="mt-1 text-xs text-amber-700">Hidden from customers in {area?.name || 'this area'}.</p>
+            )}
+            {sizes.length > 0 && row.isAvailable !== false && (
+              <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {sizes.map((v) => (
+                  <label key={v.label} className="text-xs text-gray-600">
+                    {v.label}
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder={`${Number(v.price) || 0} (default)`}
+                      value={isBlank(row.variantPrices?.[v.label]) ? '' : String(row.variantPrices[v.label])}
+                      onChange={(e) => updateArea(row.areaId, {
+                        variantPrices: { ...row.variantPrices, [v.label]: decimalOnly(e.target.value) },
+                      })}
+                      className={`${tierInputClass} mt-0.5 w-full`}
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {zones.length > 0 ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <select
+            value={picking}
+            onChange={(e) => setPicking(e.target.value)}
+            aria-label="Area"
+            className={`${tierInputClass} min-w-[12rem]`}
+          >
+            <option value="">Choose area…</option>
+            {zones.map(({ zone, areas: list }) => (
+              <optgroup key={zone} label={zone}>
+                {list.map((a) => <option key={a._id} value={String(a._id)}>{a.name} ({zone})</option>)}
+              </optgroup>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => addArea(picking)}
+            disabled={!picking}
+            className="px-3 py-1.5 text-sm font-medium text-blue-600 border border-blue-200 rounded-lg hover:bg-blue-50 disabled:opacity-50"
+          >
+            + Add area price
+          </button>
+        </div>
+      ) : areas.length === 0 ? (
+        <p className="mt-3 text-xs text-gray-400">No areas yet — add them under Areas & Zones.</p>
+      ) : null}
+      {sizes.length > 0 && rows.length > 0 && (
+        <p className="mt-2 text-xs text-gray-400">Leave a size empty to keep its default price in that area.</p>
+      )}
+    </div>
+  );
+};
+
 const Products = () => {
   const queryClient = useQueryClient();
 
@@ -308,6 +486,11 @@ const Products = () => {
     queryKey: ["categories"],
     queryFn: () => productAPI.getCategories(),
   });
+
+  // Areas for "Price by area"
+  const { data: areaData } = useQuery({ queryKey: ["areas"], queryFn: () => areaAPI.list() });
+  const areas = areaData?.areas || [];
+  const areaName = (id) => areas.find((a) => String(a._id) === id)?.name || "area";
 
   // State
   const [globalFilter, setGlobalFilter] = useState("");
@@ -330,6 +513,7 @@ const Products = () => {
     bulkMode: "flat", // flat | percent | perSize
     bulkTiers: [], // rows: {minQty, discountPerUnit, discountPercent, variantPrices: {label: price}}
     variants: [], // [{label, price, stock}]
+    areaPricing: [], // rows: {areaId, price, variantPrices: {label: price}}
   });
   const [newCategory, setNewCategory] = useState("");
   const [selectedFiles, setSelectedFiles] = useState([]);
@@ -366,6 +550,7 @@ const Products = () => {
         bulkMode: "flat",
         bulkTiers: [],
         variants: [],
+        areaPricing: [],
       });
       setSelectedFiles([]);
       setIsAddModalOpen(false);
@@ -474,6 +659,8 @@ const Products = () => {
 
     const { tiers: bulkTiers, error: tierError } = normalizeBulkTiers(formData.bulkTiers, formData.bulkMode, formData.variants);
     if (tierError) return toast.error(tierError);
+    const { areaPricing, error: areaError } = normalizeAreaPricing(formData.areaPricing, formData.variants, areaName);
+    if (areaError) return toast.error(areaError);
 
     let imageUrls = formData.images || [];
 
@@ -490,6 +677,7 @@ const Products = () => {
     const productData = {
       ...formData,
       bulkTiers,
+      areaPricing,
       images: imageUrls
     };
 
@@ -515,6 +703,8 @@ const Products = () => {
 
     const { tiers: bulkTiers, error: tierError } = normalizeBulkTiers(formData.bulkTiers, formData.bulkMode, formData.variants);
     if (tierError) return toast.error(tierError);
+    const { areaPricing, error: areaError } = normalizeAreaPricing(formData.areaPricing, formData.variants, areaName);
+    if (areaError) return toast.error(areaError);
 
     let imageUrls = formData.images || [];
 
@@ -533,6 +723,7 @@ const Products = () => {
       id: editModal.product._id,
       ...formData,
       bulkTiers,
+      areaPricing,
       images: imageUrls
     });
 
@@ -557,6 +748,7 @@ const Products = () => {
       bulkMode: product.bulkMode || "flat",
       bulkTiers: (product.bulkTiers || []).map(bulkTierToRow),
       variants: product.variants || [],
+      areaPricing: (product.areaPricing || []).map(areaPriceToRow),
     });
     setSelectedFiles([]);
     setEditModal({ open: true, product });
@@ -696,6 +888,7 @@ const Products = () => {
       bulkMode: "flat",
       bulkTiers: [],
       variants: [],
+      areaPricing: [],
     });
     setSelectedFiles([]);
     setIsAddModalOpen(true);
@@ -1106,6 +1299,8 @@ const ProductModal = ({ formData, setFormData, categories, onSubmit, onClose, on
         </div>
         {/* ── Bulk Price Tiers ── */}
         <BulkPriceEditor formData={formData} setFormData={setFormData} />
+        {/* ── Price by Area ── */}
+        <AreaPriceEditor formData={formData} setFormData={setFormData} />
         {/* ── Variants Section ── */}
         <div className="border border-gray-200 rounded-lg p-4">
           <div className="flex items-center justify-between mb-3">

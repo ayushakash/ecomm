@@ -26,7 +26,7 @@ const Home = () => {
   const { t } = useTranslation('home');
   const { t: tl } = useTranslation('landing');
   const { user } = useAuth();
-  const { selectedAddress, merchantIds, isLoadingMerchants, locationInfo, selectedCity, cityMerchantIds, addresses, setSelectedAddress, requestLocationPermission } = useLocation();
+  const { selectedAddress, merchantIds, isLoadingMerchants, locationInfo, selectedCity, cityMerchantIds, addresses, setSelectedAddress, requestLocationPermission, areaId, area } = useLocation();
   const { number: waNumber, callNumber } = useBulkWhatsApp();
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -65,7 +65,7 @@ const Home = () => {
 
   // Fetch all products - with location filtering for logged-in users or city filtering for guests
   const { data: productsData, isLoading: productsLoading } = useQuery({
-    queryKey: ['products', selectedCategory, sortBy, debouncedSearchQuery, priceRange, merchantIds, cityMerchantIds],
+    queryKey: ['products', selectedCategory, sortBy, debouncedSearchQuery, priceRange, merchantIds, cityMerchantIds, areaId],
     queryFn: () => productAPI.getProducts({
       category: selectedCategory !== 'all' ? selectedCategory : undefined,
       search: debouncedSearchQuery || undefined,
@@ -75,6 +75,7 @@ const Home = () => {
       merchantIds: activeMerchantIds,
       // The catalogue is small: show every product on one page instead of paginating.
       limit: 100,
+      ...(areaId ? { areaId } : {}),
     }),
     enabled: true, // Always fetch; activeMerchantIds handles filtering
     staleTime: 5 * 60 * 1000,
@@ -537,15 +538,26 @@ const Home = () => {
             </div>
           </div>
         ) : productsData?.products?.length === 0 ? (
-          <div className="text-center py-16">
-            <div className="w-24 h-24 mx-auto bg-gray-100 rounded-full flex items-center justify-center mb-4">
-              <span className="text-gray-400 text-3xl">🔍</span>
+          // With an area and no filters, nothing is sold in that area yet
+          areaId && selectedCategory === 'all' && !debouncedSearchQuery ? (
+            <div className="text-center py-16" data-testid="area-empty">
+              <div className="w-24 h-24 mx-auto bg-amber-50 rounded-full flex items-center justify-center mb-4">
+                <span className="text-3xl">📍</span>
+              </div>
+              <h3 className="text-xl font-semibold text-gray-900 mb-2">{t('empty.notInAreaTitle', { area: area?.name || '' })}</h3>
+              <p className="text-gray-600 mb-6">{t('empty.notInAreaText')}</p>
             </div>
-            <h3 className="text-xl font-semibold text-gray-900 mb-2">{t('empty.noProductsTitle')}</h3>
-            <p className="text-gray-600 mb-6">
-              {t('empty.noProductsText')}
-            </p>
-          </div>
+          ) : (
+            <div className="text-center py-16">
+              <div className="w-24 h-24 mx-auto bg-gray-100 rounded-full flex items-center justify-center mb-4">
+                <span className="text-gray-400 text-3xl">🔍</span>
+              </div>
+              <h3 className="text-xl font-semibold text-gray-900 mb-2">{t('empty.noProductsTitle')}</h3>
+              <p className="text-gray-600 mb-6">
+                {t('empty.noProductsText')}
+              </p>
+            </div>
+          )
         ) : (
           <div className="grid gap-3 sm:gap-6 grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {productsData?.products?.map((product, index) => (

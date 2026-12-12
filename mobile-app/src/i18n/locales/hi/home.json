@@ -46,7 +46,9 @@
     "noProducts": "कोई प्रोडक्ट नहीं मिला",
     "noProductsCategory": "इस कैटेगरी में कोई प्रोडक्ट नहीं है",
     "adjustFilters": "फ़िल्टर बदलकर देखें।",
-    "clearFilters": "फ़िल्टर हटाएं"
+    "clearFilters": "फ़िल्टर हटाएं",
+    "notInAreaTitle": "{{area}} में अभी उपलब्ध नहीं",
+    "notInAreaMessage": "आपके एरिया में अभी ये मटेरियल उपलब्ध नहीं — जल्द आ रहा है"
   },
   "trust": {
     "years": "25+",

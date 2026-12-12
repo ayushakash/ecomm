@@ -78,6 +78,27 @@ const productSchema = new mongoose.Schema({
     }
   }],
 
+  // 📍 Area-wise pricing (Ranchi areas). Override for that area only: a missing entry,
+  // price or size label falls back to the default (All Ranchi) product/variant price.
+  // Applied after cityPricing; bulk tiers then apply on top of the resolved price.
+  areaPricing: {
+    type: [{
+      areaId: { type: mongoose.Schema.Types.ObjectId, ref: 'Area', required: true },
+      price: { type: Number, min: [0, 'Area price must be 0 or more'] },
+      variantPrices: {
+        type: [{
+          label: { type: String, required: true, trim: true },
+          price: { type: Number, required: true, min: [0, 'Area size price must be 0 or more'] },
+          _id: false
+        }],
+        default: undefined
+      },
+      isAvailable: { type: Boolean, default: true },
+      _id: false
+    }],
+    default: []
+  },
+
   // GST rate for this product (in percentage)
   gstRate: {
     type: Number,
@@ -133,6 +154,22 @@ productSchema.pre('validate', function (next) {
         }
         seen.add(vp.label);
       }
+    }
+  }
+  // Area prices: one entry per area; size prices only for this product's sizes
+  const areas = new Set();
+  for (const ap of this.areaPricing || []) {
+    const key = String(ap.areaId);
+    if (areas.has(key)) this.invalidate('areaPricing', 'Each area can have only one price entry');
+    areas.add(key);
+    const seen = new Set();
+    for (const vp of ap.variantPrices || []) {
+      if (!labels.has(vp.label)) {
+        this.invalidate('areaPricing', `Area price: "${vp.label}" is not a size of this product`);
+      } else if (seen.has(vp.label)) {
+        this.invalidate('areaPricing', `Area price: "${vp.label}" is listed twice`);
+      }
+      seen.add(vp.label);
     }
   }
   next();

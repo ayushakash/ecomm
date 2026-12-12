@@ -5,6 +5,7 @@ import { ShoppingCartIcon } from '@heroicons/react/24/solid';
 import { useCart } from '../../contexts/CartContext';
 import { useQuery } from '@tanstack/react-query';
 import { orderAPI, settingsAPI, productAPI } from '../../services/api';
+import { useLocation } from '../../contexts/LocationContext';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBulkWhatsApp } from '../../hooks/useBulkWhatsApp';
@@ -45,6 +46,7 @@ const CartQtyInput = ({ quantity, onCommit, label }) => {
 const Cart = () => {
   const { t } = useTranslation('cart');
   const { cart, removeFromCart, updateQuantity, clearCart, syncCartPrices } = useCart();
+  const { areaId } = useLocation();
   // Bulk tiers count all sizes of a product together
   const groupQty = groupQuantities(cart);
   const { user } = useAuth();
@@ -54,10 +56,11 @@ const Cart = () => {
 
   // Sync cart prices when component mounts and user is logged in
   useEffect(() => {
-    if (isLoggedIn && cart.length > 0) {
+    // Guests only re-sync once an area is known (area prices differ from cart).
+    if ((isLoggedIn || areaId) && cart.length > 0) {
       syncCartPrices(productAPI);
     }
-  }, [isLoggedIn]); // Only run when login status changes
+  }, [isLoggedIn, areaId]); // Re-sync on login or when the delivery area changes
   
   // Prepare items for cart totals calculation (send product IDs + variant label)
   const cartItems = useMemo(() =>
@@ -71,8 +74,8 @@ const Cart = () => {
   // Get dynamic pricing from backend (guests included — same settings-driven
   // GST/delivery as logged-in users; endpoint is guest-accessible)
   const { data: pricingData, isLoading: pricingLoading } = useQuery({
-    queryKey: ['cart-pricing', cartItems],
-    queryFn: () => orderAPI.calculateCartTotals(cartItems, null, null),
+    queryKey: ['cart-pricing', cartItems, areaId],
+    queryFn: () => orderAPI.calculateCartTotals(cartItems, null, null, areaId),
     enabled: cart.length > 0
   });
 

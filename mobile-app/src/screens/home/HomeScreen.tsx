@@ -18,6 +18,7 @@ import {
   EmptyState,
   FloatingCartBar,
   Icon,
+  AreaChip,
   LocationChip,
   ProductCard,
   Screen,
@@ -96,6 +97,7 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>
     activeMerchantIds,
     currentCity,
     refreshMerchants,
+    selectedArea,
   } = useLocation();
   const { number: waNumber, callToOrder } = useBulkWhatsApp();
   const { data: settings } = usePublicSettings();
@@ -377,6 +379,14 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>
       onAction={() => feed.retry()}
       fill={false}
     />
+  ) : selectedArea && !selectedCategory && !priceActive ? (
+    // Nothing is sold in the customer's area yet
+    <EmptyState
+      icon="location-outline"
+      title={t('empty.notInAreaTitle', { area: selectedArea.name })}
+      message={t('empty.notInAreaMessage')}
+      fill={false}
+    />
   ) : (
     <EmptyState
       icon="search-outline"
@@ -403,6 +413,7 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'HomeTab'>
             <ExpoImage source={LOGO} style={styles.logo} contentFit="contain" accessibilityLabel="Chardeevari" />
           </View>
         </Animated.View>
+        <AreaChip tone="onDark" />
         <SearchBar onPress={() => navigation.navigate('Search')} right={filterButton} />
       </View>
 

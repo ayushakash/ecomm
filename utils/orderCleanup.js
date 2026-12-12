@@ -92,6 +92,7 @@ function cleanOrderObject(order) {
         totalPrice: item.totalPrice,
         bulkDiscountPerUnit: item.bulkDiscountPerUnit || 0, // ₹/unit bulk-tier discount already in unitPrice
         itemStatus: item.itemStatus, // Keep for UI status display
+        routing: item.routing || 'unassigned', // area | zone | unassigned (placement routing)
       };
 
       // Handle productId (could be populated)

@@ -6,8 +6,9 @@ const { verifyToken, requireMerchantOrAdmin, requireAdmin, optionalAuth } = requ
 const MerchantProduct = require('../models/MerchantProduct');
 const Category = require('../models/Category');
 const mongoose = require("mongoose");
-const { getPricingCalculator } = require('../utils/pricingUtils');
-const { isProductAvailable } = require('../utils/productAvailability');
+const { getPricingCalculator, withAreaVariantPrices, resolvePricingAreaId } = require('../utils/pricingUtils');
+const Area = require('../models/Area');
+const { isProductAvailable, availableProductIds } = require('../utils/productAvailability');
 
 const router = express.Router();
 
@@ -22,6 +23,23 @@ const bulkTierValidators = [
   body('bulkTiers.*.variantPrices').optional().isArray().withMessage('Bulk tier size prices must be a list'),
   body('bulkTiers.*.variantPrices.*.label').isString().trim().notEmpty().withMessage('Bulk tier size price needs a size label'),
   body('bulkTiers.*.variantPrices.*.price').isFloat({ min: 0 }).withMessage('Bulk tier size price must be 0 or more').toFloat(),
+];
+
+// Area-wise prices: [{ areaId (existing Area), price?: ₹ ≥ 0, variantPrices?: [{ label, price ≥ 0 }], isAvailable? }]
+// (one entry per area and size labels checked by the model)
+const areaPricingValidators = [
+  body('areaPricing').optional().isArray().withMessage('Area prices must be a list'),
+  body('areaPricing.*.areaId')
+    .isMongoId().withMessage('Area price needs a valid area').bail()
+    .custom(async (areaId) => {
+      if (!(await Area.exists({ _id: areaId }))) throw new Error('Unknown area');
+      return true;
+    }),
+  body('areaPricing.*.price').optional({ values: 'null' }).isFloat({ min: 0 }).withMessage('Area price must be 0 or more').toFloat(),
+  body('areaPricing.*.variantPrices').optional().isArray().withMessage('Area size prices must be a list'),
+  body('areaPricing.*.variantPrices.*.label').isString().trim().notEmpty().withMessage('Area size price needs a size label'),
+  body('areaPricing.*.variantPrices.*.price').isFloat({ min: 0 }).withMessage('Area size price must be 0 or more').toFloat(),
+  body('areaPricing.*.isAvailable').optional().isBoolean().withMessage('Area availability must be true or false').toBoolean(),
 ];
 
 // @route   POST /api/products
@@ -54,6 +72,7 @@ router.post(
       .isString()
       .withMessage("Unit must be a string"),
     ...bulkTierValidators,
+    ...areaPricingValidators,
   ],
   async (req, res) => {
      console.log("REQ BODY", req.body);
@@ -63,7 +82,7 @@ router.post(
         return res.status(400).json({ errors: errors.array() });
       }
 
-      const { category, name, description, images, specifications, tags, price, unit, gstRate, gstType, variants, bulkMode, bulkTiers } = req.body;
+      const { category, name, description, images, specifications, tags, price, unit, gstRate, gstType, variants, bulkMode, bulkTiers, areaPricing } = req.body;
 
       console.log('📥 Received images:', images);
       console.log('📥 Images type:', typeof images);
@@ -94,6 +113,7 @@ router.post(
           variants: variants || [],
           bulkMode: bulkMode || 'flat',
           bulkTiers: bulkTiers || [],
+          areaPricing: areaPricing || [],
           enabled: true,
         });
 
@@ -193,7 +213,7 @@ router.post(
 // @access  Public (with optional authentication)
 router.get('/', optionalAuth, async (req, res) => {
   try {
-    const { page = 1, limit = 12, category, search, minPrice, maxPrice, merchantIds, cityId } = req.query;
+    const { page = 1, limit = 12, category, search, minPrice, maxPrice, merchantIds, cityId, areaId: requestedAreaId } = req.query;
     const skip = (page - 1) * limit;
 
     const role = req.user?.role || 'guest';
@@ -242,9 +262,18 @@ router.get('/', optionalAuth, async (req, res) => {
         ];
       }
       
-      // For customers and guests, only show enabled products
-      if (role === 'customer' || role === 'guest') {
+      // For customers and guests: only enabled products that an active merchant stocks
+      // (with an area: a partner serving that area, and not marked unavailable there).
+      // Filtered before paging so pages and counts match.
+      const isShopper = role === 'customer' || role === 'guest';
+      // Area-wise prices/availability for customers/guests; unknown or no area ⇒ citywide
+      const areaId = isShopper ? await resolvePricingAreaId({ areaId: requestedAreaId }) : null;
+      if (isShopper) {
         productFilter.enabled = true;
+        const merchantIdsArray = merchantIds
+          ? (Array.isArray(merchantIds) ? merchantIds : merchantIds.split(','))
+          : null;
+        productFilter._id = { $in: await availableProductIds({ areaId, merchantIds: merchantIdsArray }) };
       }
 
       // Apply price filtering
@@ -273,81 +302,27 @@ router.get('/', optionalAuth, async (req, res) => {
         }
       }
 
-      let products = await Product.find(productFilter)
+      const products = await Product.find(productFilter)
         .populate('category', 'name')
         .sort(sortOptions)
         .skip(skip)
         .limit(parseInt(limit))
         .lean();
-
-      // For customers and guests, filter out products that don't have any enabled merchant variants
-      let totalProducts;
-      if (role === 'customer' || role === 'guest') {
-        const productIds = products.map(p => p._id);
-
-        // Get all active (non-suspended) merchants
-        let activeMerchants;
-
-        // If merchantIds filter is provided (location-based filtering)
-        if (merchantIds) {
-          const merchantIdsArray = Array.isArray(merchantIds) ? merchantIds : merchantIds.split(',');
-          activeMerchants = await Merchant.find({
-            _id: { $in: merchantIdsArray },
-            activeStatus: { $in: ['approved', 'active'] },
-            isActive: true
-          }).distinct('_id');
-        } else {
-          // Get all active merchants
-          activeMerchants = await Merchant.find({
-            activeStatus: { $in: ['approved', 'active'] },
-            isActive: true
-          }).distinct('_id');
-        }
-
-        // Include products where either base stock > 0 OR any variant has stock > 0
-        const stockFilter = {
-          productId: { $in: productIds },
-          merchantId: { $in: activeMerchants },
-          enabled: true,
-          $or: [
-            { stock: { $gt: 0 } },
-            { 'variantPricing.stock': { $gt: 0 } }
-          ]
-        };
-        const enabledMerchantProducts = await MerchantProduct.find(stockFilter).distinct('productId');
-
-        products = products.filter(product =>
-          enabledMerchantProducts.some(id => id.toString() === product._id.toString())
-        );
-
-        // For customers/guests, totalProducts should reflect the actual filtered count
-        // Get total count of products that have enabled merchant variants
-        const allMatchingProductIds = await Product.find(productFilter).distinct('_id');
-        const allEnabledMerchantProducts = await MerchantProduct.find({
-          productId: { $in: allMatchingProductIds },
-          merchantId: { $in: activeMerchants },
-          enabled: true,
-          $or: [
-            { stock: { $gt: 0 } },
-            { 'variantPricing.stock': { $gt: 0 } }
-          ]
-        }).distinct('productId');
-        totalProducts = allEnabledMerchantProducts.length;
-      } else {
-        totalProducts = await Product.countDocuments(productFilter);
-      }
+      const totalProducts = await Product.countDocuments(productFilter);
 
       // Get pricing calculator for centralized pricing logic
       const pricingCalculator = await getPricingCalculator();
 
-      for (let product of products) {
+      for (let i = 0; i < products.length; i++) {
+        const product = products[i];
         if (role === 'admin' || role === 'customer' || role === 'guest') {
           // Use centralized stock calculation
           product.totalStock = await pricingCalculator.getTotalStock(product._id);
-          
+
           // Use centralized price display logic
-          if (role === 'customer' || role === 'guest') {
-            product.price = await pricingCalculator.getDisplayPrice(product, cityId);
+          if (isShopper) {
+            product.price = await pricingCalculator.getDisplayPrice(product, cityId, areaId);
+            products[i] = withAreaVariantPrices(product, areaId);
           }
         }
       }
@@ -432,9 +407,17 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
     const role = req.user?.role || 'guest';
 
+    const areaId = await resolvePricingAreaId({ areaId: req.query.areaId });
+
     // For customers and guests, verify that at least one active merchant has this product
-    if ((role === 'customer' || role === 'guest') && !(await isProductAvailable(product._id))) {
-      return res.status(404).json({ message: 'Product not available' });
+    // (one serving their area when an area is given)
+    if (role === 'customer' || role === 'guest') {
+      if (!(await isProductAvailable(product._id))) {
+        return res.status(404).json({ message: 'Product not available' });
+      }
+      if (areaId && !(await isProductAvailable(product._id, areaId))) {
+        return res.status(404).json({ message: 'Not available in your area', notInArea: true });
+      }
     }
 
     // Get pricing calculator for centralized pricing logic
@@ -442,7 +425,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
     // Calculate total stock and display price
     const totalStock = await pricingCalculator.getTotalStock(product._id);
-    const displayPrice = await pricingCalculator.getDisplayPrice(product);
+    const displayPrice = await pricingCalculator.getDisplayPrice(product, null, areaId);
 
     const productObj = product.toObject();
 
@@ -468,7 +451,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
     }
 
     const productWithStockAndPrice = {
-      ...productObj,
+      ...withAreaVariantPrices(productObj, areaId),
       totalStock,
       price: displayPrice
     };
@@ -502,7 +485,8 @@ router.put('/:id', [
   body('unit').optional().isIn(['kg', 'ton', 'bag', 'piece', 'cubic-meter', 'sq-ft']).withMessage('Invalid unit'),
   body('stock').optional().isInt({ min: 0 }).withMessage('Stock must be a non-negative integer'),
   body('enabled').optional().isBoolean().withMessage('Enabled must be a boolean'),
-  ...bulkTierValidators
+  ...bulkTierValidators,
+  ...areaPricingValidators
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -528,7 +512,7 @@ router.put('/:id', [
     const allowedUpdates = [
       'name', 'description', 'category', 'price', 'unit', 'stock',
       'enabled', 'images', 'specifications', 'tags', 'minOrderQuantity', 'deliveryTime',
-      'gstRate', 'gstType', 'variants', 'bulkMode', 'bulkTiers'
+      'gstRate', 'gstType', 'variants', 'bulkMode', 'bulkTiers', 'areaPricing'
     ];
 
     allowedUpdates.forEach(field => {

@@ -9,9 +9,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { addressAPI, merchantAPI } from '../services/api';
+import { addressAPI, areaAPI, merchantAPI } from '../services/api';
 import { reverseGeocode } from '../services/geocoding';
-import type { Address, Coordinates, GeocodedPlace, Merchant } from '../types/models';
+import type { Address, Area, Coordinates, GeocodedPlace, Merchant } from '../types/models';
 import { normalizeCityName } from '../utils/cityName';
 import { toast } from '../utils/toast';
 import { useAuth } from './AuthContext';
@@ -23,6 +23,7 @@ export const DEFAULT_GUEST_CITY = { city: 'Ranchi', state: 'Jharkhand' } as cons
 
 const SELECTED_CITY_KEY = 'chardeevari.selectedCity';
 const SELECTED_ADDRESS_KEY = 'chardeevari.selectedAddressId';
+const SELECTED_AREA_KEY = 'chardeevari.selectedAreaId';
 
 export interface SelectedCity {
   city: string;
@@ -80,6 +81,16 @@ export interface LocationContextValue {
   locationLabel: string;
   /** Secondary line for the LocationChip (full address / state). */
   locationSubtitle: string;
+
+  // Area pricing (Ranchi zones → areas)
+  /** Active areas (GET /areas), sorted zone → displayOrder. */
+  areas: Area[];
+  /** Area resolved from the delivery address / location, or picked manually. Null ⇒ default prices. */
+  selectedArea: Area | null;
+  /** Pass to product and cart-total calls; undefined when unresolved. */
+  areaId: string | undefined;
+  /** Manual pick (persisted until the delivery location changes to a resolvable one). */
+  setSelectedArea(area: Area | null): void;
 }
 
 const LocationContext = createContext<LocationContextValue | null>(null);
@@ -111,6 +122,8 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
   const [cityMerchantIds, setCityMerchantIds] = useState<string[]>([]);
   const [isLoadingMerchants, setIsLoadingMerchants] = useState(false);
   const [locationInfo, setLocationInfo] = useState<LocationInfo | null>(null);
+  const [areas, setAreas] = useState<Area[]>([]);
+  const [selectedArea, setSelectedAreaState] = useState<Area | null>(null);
   const selectedAddressRef = useRef<Address | null>(null);
   selectedAddressRef.current = selectedAddress;
 
@@ -360,6 +373,58 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [authLoading, user, fetchMerchantsByCity, fetchMerchantsByCoordinates]);
 
+  // Areas list (public, once).
+  useEffect(() => {
+    areaAPI.getAll().then(setAreas).catch(() => {});
+  }, []);
+
+  const setSelectedArea = useCallback((area: Area | null) => {
+    setSelectedAreaState(area);
+    if (area) AsyncStorage.setItem(SELECTED_AREA_KEY, area._id).catch(() => {});
+    else AsyncStorage.removeItem(SELECTED_AREA_KEY).catch(() => {});
+  }, []);
+
+  // Resolve the area from the delivery address (areaId → coords/pincode) or the guest location;
+  // unresolved → last manual pick → null (default prices).
+  const areaSource = user ? selectedAddress : selectedCity;
+  const areaSourceKey = areaSource
+    ? [
+        user ? selectedAddress?.areaId : '',
+        areaSource.coordinates?.latitude,
+        areaSource.coordinates?.longitude,
+        areaSource.pincode,
+      ].join('|')
+    : '';
+  const areaResolveSeq = useRef(0);
+  useEffect(() => {
+    if (authLoading || areas.length === 0) return;
+    const seq = ++areaResolveSeq.current;
+    (async () => {
+      let resolved: Area | null = null;
+      const addressAreaId = user ? selectedAddress?.areaId : undefined;
+      if (addressAreaId) resolved = areas.find((a) => a._id === addressAreaId) ?? null;
+      if (!resolved && areaSource) {
+        const coords = areaSource.coordinates;
+        if (hasCoords(coords) || areaSource.pincode) {
+          resolved = await areaAPI
+            .resolve({
+              lat: hasCoords(coords) ? coords.latitude : undefined,
+              lng: hasCoords(coords) ? coords.longitude : undefined,
+              pincode: areaSource.pincode || undefined,
+            })
+            .catch(() => null);
+        }
+      }
+      if (!resolved) {
+        const savedId = await AsyncStorage.getItem(SELECTED_AREA_KEY).catch(() => null);
+        resolved = (savedId && areas.find((a) => a._id === savedId)) || null;
+      }
+      if (seq === areaResolveSeq.current) setSelectedAreaState(resolved);
+    })();
+    // areaSourceKey captures the fields of areaSource that matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, areas, user, areaSourceKey]);
+
   const refreshMerchants = useCallback(async () => {
     if (selectedAddressRef.current) await fetchNearbyMerchants(selectedAddressRef.current);
   }, [fetchNearbyMerchants]);
@@ -398,8 +463,15 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       currentCity,
       locationLabel,
       locationSubtitle,
+      areas,
+      selectedArea,
+      areaId: selectedArea?._id,
+      setSelectedArea,
     };
   }, [
+    areas,
+    selectedArea,
+    setSelectedArea,
     user,
     addresses,
     selectedAddress,

@@ -34,7 +34,7 @@ function confirmReplaceCart(cartCity: string, currentCity: string): Promise<bool
 export function useOrderMaterials() {
   const navigation = useNavigation<RootNavigation>();
   const { addToCart, cartCity, clearCart } = useCart();
-  const { currentCity, activeMerchantIds } = useLocation();
+  const { currentCity, activeMerchantIds, areaId } = useLocation();
   const [ordering, setOrdering] = useState(false);
 
   const orderMaterials = useCallback(
@@ -54,7 +54,7 @@ export function useOrderMaterials() {
           const cfg = MATERIAL_ORDER_CONFIG[key];
           const label = i18n.t(`calculator:${cfg.labelKey}`);
           try {
-            const res = await productAPI.getProducts({ search: cfg.keyword, merchantIds: activeMerchantIds });
+            const res = await productAPI.getProducts({ search: cfg.keyword, merchantIds: activeMerchantIds, areaId });
             const product = (res.products ?? []).find(
               (p: Product) => p.enabled !== false && (p.totalStock ?? p.stock ?? 0) > 0,
             );

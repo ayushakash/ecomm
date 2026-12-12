@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ShoppingCartIcon, PlusIcon, MinusIcon } from '@heroicons/react/24/solid';
 import { productAPI } from '../../services/api';
+import { useLocation } from '../../contexts/LocationContext';
 import { useCart } from '../../contexts/CartContext';
 import { toast } from 'react-hot-toast';
 import analytics from '../../services/analytics';
@@ -40,6 +41,7 @@ const ProductDetail = () => {
   const { t: tl } = useTranslation('landing');
   const { id } = useParams();
   const { addToCart, getCartItem, cart } = useCart();
+  const { areaId } = useLocation();
   const navigate = useNavigate();
   const [quantity, setQuantity] = useState(1);
   // Raw text while the quantity box is being typed in (null = show `quantity`)
@@ -50,8 +52,8 @@ const ProductDetail = () => {
   const { number: waNumber, callNumber } = useBulkWhatsApp();
 
   const { data: product, isLoading, error } = useQuery({
-    queryKey: ['product', id],
-    queryFn: () => productAPI.getById(id)
+    queryKey: ['product', id, areaId],
+    queryFn: () => productAPI.getById(id, areaId)
   });
 
   const hasVariants = product?.variants && product.variants.length > 0;
@@ -130,6 +132,21 @@ const ProductDetail = () => {
 
   // No <SEO> while loading: a pre-data snapshot would add a second JSON-LD graph.
   if (isLoading) return <PageSpinner />;
+
+  // Exists, but no partner serves the customer's area (or it is switched off there)
+  if (error?.response?.data?.notInArea) {
+    return (
+      <div className="text-center py-12 px-4" data-testid="not-in-area">
+        <SEO title="Not available in your area" noindex />
+        <span className="text-3xl">📍</span>
+        <h2 className="mt-2 text-lg font-semibold text-gray-900">{t('detail.notInAreaTitle')}</h2>
+        <p className="mt-1 text-gray-600">{t('detail.notInArea')}</p>
+        <Link to="/products" className="mt-4 inline-block text-primary-600 font-medium hover:underline">
+          {t('detail.browseArea')}
+        </Link>
+      </div>
+    );
+  }
 
   if (error || !product) {
     return (

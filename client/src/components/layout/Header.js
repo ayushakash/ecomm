@@ -14,12 +14,13 @@ import {
 } from '@heroicons/react/24/outline';
 import LanguageToggle from '../../i18n/LanguageToggle';
 import { useTranslation } from 'react-i18next';
+import AreaChip from '../location/AreaChip';
 
 const Header = ({ navigation, user, isAuthenticated, cartCount }) => {
   const { logout } = useAuth();
   const { t } = useTranslation('layout');
   const navigate = useNavigate();
-  const { selectedAddress, addresses, setSelectedAddress, selectedCity, fetchMerchantsByCity, requestLocationPermission } = useLocation();
+  const { selectedAddress, addresses, setSelectedAddress, selectedCity, fetchMerchantsByCity, requestLocationPermission, areas } = useLocation();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [locationMenuOpen, setLocationMenuOpen] = useState(false);
   const [citySearchQuery, setCitySearchQuery] = useState('');
@@ -405,6 +406,12 @@ const Header = ({ navigation, user, isAuthenticated, cartCount }) => {
       {serviceAreasNote && (
         <div className="bg-primary-600 text-white text-center text-xs sm:text-sm px-4 py-1.5">
           🚚 {t('serviceAreas')} <span className="font-semibold">{serviceAreasNote}</span>
+        </div>
+      )}
+
+      {areas.length > 0 && (
+        <div className="bg-gray-50 border-b border-gray-200 text-center px-4 py-1">
+          <AreaChip />
         </div>
       )}
 

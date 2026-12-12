@@ -144,7 +144,9 @@ class SequentialNotificationService {
       };
 
       const n8nResult = await notificationService.sendToN8n(notificationPayload);
-      console.log(`📲 WhatsApp sent to ${currentMerchant.name} (${merchantPhone}) via n8n`);
+      console.log(n8nResult?.success === false
+        ? `⚠️ WhatsApp NOT sent to ${currentMerchant.name} (${merchantPhone}): ${n8nResult.error || 'n8n failed'}`
+        : `📲 WhatsApp sent to ${currentMerchant.name} (${merchantPhone}) via n8n`);
 
       // Track active notification for timeout/response handling
       this.activeNotifications.set(notificationKey, {

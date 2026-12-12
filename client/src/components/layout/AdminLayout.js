@@ -15,7 +15,8 @@ import {
   WrenchScrewdriverIcon,
   ChatBubbleLeftRightIcon,
   ChatBubbleOvalLeftEllipsisIcon,
-  MapPinIcon
+  MapPinIcon,
+  MapIcon
 } from '@heroicons/react/24/outline';
 import ResponsiveDashboardLayout from './ResponsiveDashboardLayout';
 import { whatsappChatAPI } from '../../services/api';
@@ -36,6 +37,7 @@ const AdminLayout = () => {
     { name: 'Orders', href: '/admin/orders', icon: ClipboardDocumentListIcon, group: 'Operations', mobileTab: true },
     { name: 'Products', shortName: 'Stock', href: '/admin/products', icon: CubeIcon, group: 'Operations', mobileTab: true },
     { name: 'Merchants', href: '/admin/merchants', icon: BuildingStorefrontIcon, group: 'Operations' },
+    { name: 'Areas & Zones', shortName: 'Zones', href: '/admin/areas', icon: MapIcon, group: 'Operations' },
     { name: 'Professionals', shortName: 'Pros', href: '/admin/professionals', icon: WrenchScrewdriverIcon, group: 'Operations' },
     { name: 'Users', href: '/admin/users', icon: UsersIcon, group: 'Customers' },
     { name: 'WhatsApp Chat', shortName: 'Chat', href: '/admin/whatsapp-chat', icon: ChatBubbleOvalLeftEllipsisIcon, badge: unread, group: 'Customers', mobileTab: true },

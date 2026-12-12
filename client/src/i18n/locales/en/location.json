@@ -81,5 +81,14 @@
     "tapToDrop": "Tap anywhere on the map to drop a pin",
     "processing": "Processing...",
     "confirm": "Confirm Location"
+  },
+  "area": {
+    "deliveringIn": "Delivering in:",
+    "select": "Select your area",
+    "change": "change",
+    "pickTitle": "Choose your area (Ranchi)",
+    "zone": "{{zone}} zone",
+    "none": "No areas available yet",
+    "useDefault": "Show All Ranchi prices"
   }
 }

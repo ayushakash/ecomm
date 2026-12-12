@@ -305,15 +305,27 @@ class PricingCalculator {
   /**
    * Get the display price for a product based on settings
    * This calculates the price based on:
-   * 1. City-specific pricing (if cityId provided and price exists)
-   * 2. priceDisplayMode (admin/merchant/lowest)
-   * 3. gstMode (no-gst/inclusive/exclusive)
-   * 4. product's individual gstRate and gstType
+   * 1. Area-specific pricing (if areaId provided and the area has a price for this product)
+   * 2. City-specific pricing (if cityId provided and price exists)
+   * 3. priceDisplayMode (admin/merchant/lowest)
+   * 4. gstMode (no-gst/inclusive/exclusive)
+   * 5. product's individual gstRate and gstType
    *
    * @param {Object} product - Product document
    * @param {String} cityId - Optional city ID for city-specific pricing
+   * @param {String} areaId - Optional area ID for area-specific pricing
    */
-  async getDisplayPrice(product, cityId = null) {
+  async getDisplayPrice(product, cityId = null, areaId = null) {
+    // Step 0: Area override (most specific) — missing entry/price falls through to today's logic
+    const areaPrice = resolveAreaPrice(product, areaId, null, null);
+    if (areaPrice !== null) {
+      return this.calculateDisplayPriceWithGST(
+        areaPrice,
+        product.gstRate || 18,
+        product.gstType || 'exclusive'
+      );
+    }
+
     let basePrice;
 
     // Step 1: Check for city-specific pricing (highest priority)
@@ -470,6 +482,63 @@ class PricingCalculator {
 }
 
 /**
+ * The product's active area override entry for areaId, or null.
+ * @param {Object} product - Product (doc or lean) with optional areaPricing
+ * @param {any} areaId
+ */
+function findAreaPricing(product, areaId) {
+  if (!areaId || !product?.areaPricing?.length) return null;
+  const id = String(areaId);
+  return product.areaPricing.find(ap => String(ap.areaId) === id && ap.isAvailable !== false) || null;
+}
+
+/**
+ * Area override of a unit price. Variant line (variantLabel on a product with sizes): the area's
+ * price for that size; otherwise the area's product price. No entry / no value → fallback.
+ * @param {Object} product
+ * @param {any} areaId - null/undefined → fallback
+ * @param {string|null} variantLabel
+ * @param {number|null} fallback - Price already resolved without the area (variant/city/default)
+ */
+function resolveAreaPrice(product, areaId, variantLabel, fallback) {
+  const entry = findAreaPricing(product, areaId);
+  if (!entry) return fallback;
+  if (variantLabel && product.variants?.length) {
+    const vp = (entry.variantPrices || []).find(v => v.label === variantLabel);
+    return vp && Number.isFinite(vp.price) ? vp.price : fallback;
+  }
+  return Number.isFinite(entry.price) ? entry.price : fallback;
+}
+
+/**
+ * Plain product object for API responses with area size prices applied to variants[].price
+ * (same basis as stored variant prices). Returns the input untouched when nothing applies.
+ */
+function withAreaVariantPrices(productObj, areaId) {
+  if (!productObj.variants?.length || !findAreaPricing(productObj, areaId)) return productObj;
+  return {
+    ...productObj,
+    variants: productObj.variants.map(v => ({ ...v, price: resolveAreaPrice(productObj, areaId, v.label, v.price) }))
+  };
+}
+
+/**
+ * Area id for pricing: the delivery address's area (address.areaId, else resolved from its
+ * coordinates/pincode) wins; else the client's areaId when it is an active area; else null.
+ * @param {{ address?: Object|null, areaId?: any }} opts
+ * @returns {Promise<string|null>}
+ */
+async function resolvePricingAreaId({ address = null, areaId = null } = {}) {
+  const Area = require('../models/Area');
+  if (address) {
+    const area = await Area.forAddress(address);
+    if (area) return String(area._id);
+  }
+  if (!areaId || !mongoose.Types.ObjectId.isValid(String(areaId))) return null;
+  return (await Area.exists({ _id: areaId, isActive: true })) ? String(areaId) : null;
+}
+
+/**
  * Resolve the active bulk tier for a quantity: highest minQty ≤ quantity, or null.
  * @param {Object} product - Product (doc or lean) with optional bulkTiers
  * @param {number} quantity - Combined quantity of the product in the cart (all sizes)
@@ -564,5 +633,9 @@ module.exports = {
   getPricingCalculator,
   addPricingCalculator,
   applyBulkTier,
-  combinedQuantities
+  combinedQuantities,
+  findAreaPricing,
+  resolveAreaPrice,
+  withAreaVariantPrices,
+  resolvePricingAreaId
 };

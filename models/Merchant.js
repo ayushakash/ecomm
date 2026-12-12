@@ -1,6 +1,9 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
+// Partner material groups — an area has one seat per group
+const MATERIAL_GROUPS = ['cement_tmt', 'sand_gitti_bricks'];
+
 const merchantSchema = new mongoose.Schema({
   // Basic User fields (similar to User schema)
   name: {
@@ -64,6 +67,21 @@ const merchantSchema = new mongoose.Schema({
     type: String,
     required: [true, 'Area is required'],
     trim: true
+  },
+  // Ranchi area (models/Area) the partner serves; optional for partners registered before areas
+  areaId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Area'
+  },
+  // Material groups the partner supplies; one approved partner per area per group ("seat")
+  materialGroups: {
+    type: [{ type: String, enum: { values: MATERIAL_GROUPS, message: 'Unknown material group' } }],
+    default: undefined
+  },
+  // Signed up while a selected group's seat in the area was already taken; admin decides
+  waitlist: {
+    type: Boolean,
+    default: false
   },
   address: {
     type: String,
@@ -247,6 +265,39 @@ merchantSchema.methods.toJSON = function() {
   return merchant;
 };
 
+/**
+ * Seat status per material group in an area: taken when an approved/active partner
+ * with that areaId already supplies the group.
+ * @returns {Promise<Object<string, {taken: boolean}>>}
+ */
+merchantSchema.statics.areaSeats = async function (areaId, { excludeId } = {}) {
+  const filter = {
+    areaId,
+    activeStatus: { $in: ['approved', 'active'] },
+    isActive: true
+  };
+  if (excludeId) filter._id = { $ne: excludeId };
+  const takenGroups = new Set(await this.distinct('materialGroups', filter));
+  return Object.fromEntries(MATERIAL_GROUPS.map((group) => [group, { taken: takenGroups.has(group) }]));
+};
+
+/**
+ * Set waitlist: true when a selected material group's seat in this partner's area is already held
+ * by another approved partner (no groups selected = all groups). No area ⇒ not waitlisted.
+ */
+merchantSchema.methods.refreshAreaWaitlist = async function () {
+  if (!this.areaId) {
+    this.waitlist = false;
+    return this.waitlist;
+  }
+  const seats = await this.constructor.areaSeats(this.areaId, { excludeId: this._id });
+  const groups = this.materialGroups?.length ? this.materialGroups : MATERIAL_GROUPS;
+  this.waitlist = groups.some((group) => seats[group].taken);
+  return this.waitlist;
+};
+
+merchantSchema.index({ areaId: 1, activeStatus: 1 });
+
 // Index for area-based queries
 merchantSchema.index({ area: 1, activeStatus: 1 });
 
@@ -269,3 +320,4 @@ merchantSchema.index({ phone: 1 });
 merchantSchema.index({ email: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('Merchant', merchantSchema);
+module.exports.MATERIAL_GROUPS = MATERIAL_GROUPS;

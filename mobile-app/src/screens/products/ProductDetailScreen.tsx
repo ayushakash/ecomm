@@ -23,7 +23,7 @@ import { useProduct } from '../../hooks/queries';
 import { useAddToCart } from '../../hooks/useAddToCart';
 import { useBulkWhatsApp } from '../../hooks/useBulkWhatsApp';
 import type { RootStackScreenProps } from '../../navigation/types';
-import { getErrorMessage } from '../../services/api';
+import { getErrorMessage, isNotInAreaError } from '../../services/api';
 import { colors, fonts, radii, SCREEN_PADDING, shadows, spacing } from '../../theme';
 import type { Product, ProductVariant } from '../../types/models';
 import { getBulkTier, groupQuantity, lowestTierPrice, nextTier, sortedTiers, tierUnitPrice } from '../../utils/bulkPricing';
@@ -140,6 +140,14 @@ export default function ProductDetailScreen({ navigation, route }: RootStackScre
         <ScreenHeader compact title={t('detail.headerTitle')} actions={isLoading ? undefined : headerActions.slice(1)} />
         {isLoading ? (
           <DetailSkeleton width={width} />
+        ) : isNotInAreaError(error) ? (
+          <EmptyState
+            icon="location-outline"
+            title={t('detail.notAvailable.notInAreaTitle')}
+            message={t('detail.notAvailable.notInArea')}
+            actionLabel={t('detail.notAvailable.browseArea')}
+            onAction={() => navigation.navigate('MainTabs', { screen: 'ProductsTab' })}
+          />
         ) : (
           <EmptyState
             icon="cube-outline"

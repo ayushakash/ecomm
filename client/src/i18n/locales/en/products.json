@@ -58,7 +58,9 @@
     },
     "empty": {
       "title": "No products found",
-      "subtitle": "Try adjusting your search or filter criteria."
+      "subtitle": "Try adjusting your search or filter criteria.",
+      "notInAreaTitle": "Not available in {{area}} yet",
+      "notInArea": "This material isn't available in your area yet — coming soon"
     }
   },
   "detail": {
@@ -70,6 +72,9 @@
     },
     "error": "Error loading product: {{message}}",
     "notFound": "Product not found",
+    "notInAreaTitle": "Not available in your area",
+    "notInArea": "This material isn't available in your area yet — coming soon",
+    "browseArea": "See materials in your area",
     "outOfStock": "Out of Stock",
     "outOfStockLower": "Out of stock",
     "from": "From",

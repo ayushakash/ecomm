@@ -4,6 +4,7 @@ const { body, validationResult } = require('express-validator');
 const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
 const Merchant = require('../models/Merchant');
+const Area = require('../models/Area');
 const OTP = require('../models/OTP');
 const { verifyToken, requireAdmin } = require('../middleware/auth');
 const MSG91Service = require('../services/MSG91Service');
@@ -657,7 +658,11 @@ router.post('/register-merchant', [
   body('gstNumber').optional().trim(),
   body('panNumber').optional().trim(),
   body('address').trim().notEmpty().withMessage('Address is required'),
-  body('area').trim().notEmpty().withMessage('Area is required'),
+  // Free-text area is optional when a Ranchi area is picked (defaults to the area's name)
+  body('area').if((value, { req }) => !req.body.areaId).trim().notEmpty().withMessage('Area is required'),
+  body('areaId').optional({ values: 'falsy' }).isMongoId().withMessage('Invalid area'),
+  body('materialGroups').optional().isArray().withMessage('Material groups must be a list'),
+  body('materialGroups.*').isIn(Merchant.MATERIAL_GROUPS).withMessage('Unknown material group'),
   body('city').trim().notEmpty().withMessage('City is required'),
   body('state').trim().notEmpty().withMessage('State is required'),
   body('pincode').matches(/^\d{6}$/).withMessage('Please enter a valid 6-digit pincode'),
@@ -675,7 +680,12 @@ router.post('/register-merchant', [
       return res.status(400).json({ errors: errors.array() });
     }
 
-    const { contactName, contactPhone, contactEmail, name, businessType, gstNumber, panNumber, address, area, city, state, pincode, latitude, longitude, deliveryRadius, otp } = req.body;
+    const { contactName, contactPhone, contactEmail, name, businessType, gstNumber, panNumber, address, area, city, state, pincode, latitude, longitude, deliveryRadius, otp, areaId, materialGroups } = req.body;
+
+    const areaDoc = areaId ? await Area.findById(areaId).select('name').lean() : null;
+    if (areaId && !areaDoc) {
+      return res.status(400).json({ message: 'Unknown area' });
+    }
 
     // Check if merchant already exists with this phone number
     const existingMerchant = await Merchant.findOne({ phone: contactPhone });
@@ -727,7 +737,9 @@ router.post('/register-merchant', [
       // Merchant-specific fields
       businessName: name,
       contactPersonName: contactName,
-      area: area,
+      area: (typeof area === 'string' && area.trim()) || areaDoc?.name,
+      areaId: areaDoc?._id,
+      materialGroups: materialGroups?.length ? [...new Set(materialGroups)] : undefined,
       address: address,
       city: city,
       state: state,
@@ -745,6 +757,9 @@ router.post('/register-merchant', [
       activeStatus: 'pending'
     });
 
+    // Seat already held in this area → still registered (pending), flagged for admin as waitlist
+    await merchant.refreshAreaWaitlist();
+
     await merchant.save();
 
     // Generate tokens
@@ -760,7 +775,8 @@ router.post('/register-merchant', [
       merchant: {
         businessName: merchant.businessName,
         businessType: merchant.businessType,
-        activeStatus: merchant.activeStatus
+        activeStatus: merchant.activeStatus,
+        waitlist: merchant.waitlist
       },
       accessToken,
       refreshToken

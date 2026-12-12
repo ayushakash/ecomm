@@ -6,6 +6,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-qu
 import { useMemo } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
+import { useLocation } from '../contexts/LocationContext';
 import { analyticsAPI, bannerAPI, merchantAPI, orderAPI, productAPI, settingsAPI } from '../services/api';
 import type { CartTotalsItemInput, OrderStatus, ProductQuery } from '../types/models';
 import { queryKeys } from './queryKeys';
@@ -35,18 +36,23 @@ export const useAvailableCities = () =>
  * One page of products. Pass `merchantIds: activeMerchantIds` from useLocation()
  * (web Home: undefined = no filter). Keeps previous data while filters change.
  */
-export const useProducts = (query: ProductQuery, options: { enabled?: boolean } = {}) =>
-  useQuery({
+export const useProducts = (baseQuery: ProductQuery, options: { enabled?: boolean } = {}) => {
+  const { areaId } = useLocation();
+  const query = areaId ? { ...baseQuery, areaId } : baseQuery;
+  return useQuery({
     queryKey: queryKeys.products(query),
     queryFn: () => productAPI.getProducts(query),
     staleTime: FIVE_MINUTES,
     placeholderData: keepPreviousData,
     enabled: options.enabled ?? true,
   });
+};
 
 /** Infinite-scroll product list (FlatList onEndReached → fetchNextPage). Default 20 per page. */
-export const useInfiniteProducts = (query: Omit<ProductQuery, 'page'>, options: { enabled?: boolean } = {}) =>
-  useInfiniteQuery({
+export const useInfiniteProducts = (baseQuery: Omit<ProductQuery, 'page'>, options: { enabled?: boolean } = {}) => {
+  const { areaId } = useLocation();
+  const query = areaId ? { ...baseQuery, areaId } : baseQuery;
+  return useInfiniteQuery({
     queryKey: queryKeys.productsInfinite(query),
     queryFn: ({ pageParam }) => productAPI.getProducts({ limit: 20, ...query, page: pageParam }),
     initialPageParam: 1,
@@ -54,14 +60,17 @@ export const useInfiniteProducts = (query: Omit<ProductQuery, 'page'>, options: 
     staleTime: FIVE_MINUTES,
     enabled: options.enabled ?? true,
   });
+};
 
-export const useProduct = (id: string | undefined) =>
-  useQuery({
-    queryKey: queryKeys.product(id ?? ''),
-    queryFn: () => productAPI.getProduct(id as string),
+export const useProduct = (id: string | undefined) => {
+  const { areaId } = useLocation();
+  return useQuery({
+    queryKey: queryKeys.product(id ?? '', areaId),
+    queryFn: () => productAPI.getProduct(id as string, areaId),
     enabled: !!id,
     staleTime: FIVE_MINUTES,
   });
+};
 
 /**
  * Category id → first product photo in that category. Categories have no images
@@ -87,13 +96,14 @@ export const useCategoryCovers = () => {
 export const useCartTotals = ({ addressId, customerArea }: { addressId?: string | null; customerArea?: string | null } = {}) => {
   const { cart } = useCart();
   const { user } = useAuth();
+  const { areaId } = useLocation();
   const items = useMemo<CartTotalsItemInput[]>(
     () => cart.map((item) => ({ productId: item._id, quantity: item.quantity, variantLabel: item.variantLabel || null })),
     [cart],
   );
   return useQuery({
-    queryKey: queryKeys.cartTotals(items, addressId, user?._id),
-    queryFn: () => orderAPI.calculateCartTotals(items, customerArea ?? null, addressId ?? null),
+    queryKey: queryKeys.cartTotals(items, addressId, user?._id, areaId),
+    queryFn: () => orderAPI.calculateCartTotals(items, customerArea ?? null, addressId ?? null, areaId ?? null),
     enabled: items.length > 0,
     placeholderData: keepPreviousData,
   });

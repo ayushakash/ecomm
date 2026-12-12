@@ -105,7 +105,9 @@
     "retry": "Retry",
     "noProductsTitle": "No products found",
     "noProductsMessage": "Try adjusting your search or filter criteria.",
-    "clearFilters": "Clear filters"
+    "clearFilters": "Clear filters",
+    "notInAreaTitle": "Not available in {{area}} yet",
+    "notInAreaMessage": "This material isn't available in your area yet — coming soon"
   },
   "search": {
     "browseA11y": "Browse {{name}}",
@@ -145,7 +147,10 @@
       "loadError": "This product could not be loaded.",
       "notFound": "Product not found",
       "browse": "Browse products",
-      "retry": "Try again"
+      "retry": "Try again",
+      "notInAreaTitle": "Not available in your area",
+      "notInArea": "This material isn't available in your area yet — coming soon",
+      "browseArea": "See materials in your area"
     },
     "from": "From",
     "taxNote": "GST bill available · taxes shown in the bill at checkout",

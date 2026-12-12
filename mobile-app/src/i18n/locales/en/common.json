@@ -152,5 +152,21 @@
     "success": "Thanks! We'll WhatsApp you as soon as we start in your area.",
     "failed": "Couldn't send your request. Please try again.",
     "areaRequired": "Please enter your area"
+  },
+  "area": {
+    "deliveringIn": "Delivering in: {{area}} ({{zone}})",
+    "change": "change",
+    "pickArea": "Pick your area for local prices",
+    "pickerTitle": "Choose your area",
+    "pickerSubtitle": "Prices can differ by area in Ranchi",
+    "allRanchi": "All Ranchi (default prices)",
+    "areaChipA11y": "Delivery area: {{label}}. Change",
+    "zones": {
+      "Central": "Central",
+      "North": "North",
+      "East": "East",
+      "South/West": "South/West",
+      "Outskirts": "Outskirts"
+    }
   }
 }

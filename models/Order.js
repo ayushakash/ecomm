@@ -68,6 +68,12 @@ const orderItemSchema = new mongoose.Schema({
     default: 0,
     min: 0
   },
+  // How the item was routed at placement: area partner, same-zone partner, or left for claim/admin
+  routing: {
+    type: String,
+    enum: ['area', 'zone', 'unassigned'],
+    default: 'unassigned'
+  },
   gstRate: {
     type: Number,
     default: 0

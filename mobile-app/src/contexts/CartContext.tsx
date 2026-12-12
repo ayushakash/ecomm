@@ -8,6 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { abandonedCartAPI, productAPI } from '../services/api';
+import { useLocation } from './LocationContext';
 import type { CartItem, Product, ProductVariant } from '../types/models';
 import { lineTotal } from '../utils/bulkPricing';
 
@@ -66,6 +67,7 @@ const isCartArray = (value: unknown): value is CartItem[] =>
   Array.isArray(value) && value.every((i) => i && typeof i === 'object' && 'cartKey' in i && '_id' in i);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
+  const { areaId } = useLocation();
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartCity, setCartCity] = useState<string | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -165,7 +167,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const syncCartPrices = useCallback(async (): Promise<number> => {
     const ids = [...new Set(cart.map((item) => item._id))];
     if (ids.length === 0) return 0;
-    const fresh = await Promise.all(ids.map((id) => productAPI.getProduct(id).catch(() => null)));
+    const fresh = await Promise.all(ids.map((id) => productAPI.getProduct(id, areaId).catch(() => null)));
     const updates: Record<string, Pick<CartItem, 'price' | 'bulkTiers' | 'bulkMode'>> = {};
     let changed = 0;
     for (const item of cart) {
@@ -191,7 +193,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       );
     }
     return changed;
-  }, [cart]);
+  }, [cart, areaId]);
 
   const value = useMemo<CartContextValue>(
     () => ({

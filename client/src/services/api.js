@@ -112,8 +112,8 @@ export const merchantAPI = {
 export const productAPI = {
   getProducts: (params) => api.get('/api/products', { params }).then(res => res.data),
   getMasterProducts: (params) => api.get('/api/products/master-products', { params }).then(res => res.data),
-  getProduct: (id) => api.get(`/api/products/${id}`),
-  getById: (id) => api.get(`/api/products/${id}`).then(res => res.data),
+  getProduct: (id, areaId) => api.get(`/api/products/${id}`, areaId ? { params: { areaId } } : undefined),
+  getById: (id, areaId) => api.get(`/api/products/${id}`, areaId ? { params: { areaId } } : undefined).then(res => res.data),
   createProduct: (productData) => api.post('/api/products', productData),
   updateProduct: (id, productData) => api.put(`/api/products/${id}`, productData),
   deleteProduct: (id) => api.delete(`/api/products/${id}`),
@@ -188,7 +188,7 @@ export const pushCampaignAPI = {
 
 export const orderAPI = {
   createOrder: (orderData) => api.post('/api/orders', orderData),
-  calculateCartTotals: (items, customerArea, addressId) => api.post('/api/orders/calculate-cart-totals', { items, customerArea, addressId }).then(res => res.data),
+  calculateCartTotals: (items, customerArea, addressId, areaId) => api.post('/api/orders/calculate-cart-totals', { items, customerArea, addressId, ...(areaId ? { areaId } : {}) }).then(res => res.data),
   getOrders: (params) => api.get('/api/orders', { params }).then(res => res.data),
   getOrder: (id) => api.get(`/api/orders/${id}`),
   updateOrderStatus: (id, status, note) => api.put(`/api/orders/${id}/status`, { status, note }),
@@ -309,6 +309,17 @@ export const areaRequestAPI = {
   list: (params = {}) => api.get('/api/area-requests', { params }).then(res => res.data),
   export: (params = {}) => api.get('/api/area-requests/export', { params, responseType: 'blob', timeout: 120000 }).then(res => res.data),
   remove: (id) => api.delete(`/api/area-requests/${id}`).then(res => res.data),
+};
+
+// Ranchi areas (zone → area) for area-wise pricing and partner seats
+export const areaAPI = {
+  list: () => api.get('/api/areas').then(res => res.data),
+  listAll: () => api.get('/api/areas', { params: { all: true } }).then(res => res.data),
+  resolve: (params) => api.get('/api/areas/resolve', { params }).then(res => res.data),
+  seats: (id) => api.get(`/api/areas/${id}/seats`).then(res => res.data),
+  create: (data) => api.post('/api/areas', data).then(res => res.data),
+  update: (id, data) => api.put(`/api/areas/${id}`, data).then(res => res.data),
+  remove: (id) => api.delete(`/api/areas/${id}`).then(res => res.data),
 };
 
 export default api;

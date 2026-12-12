@@ -12,6 +12,7 @@ import type {
   AddressInput,
   AppOffer,
   AreaRequestInput,
+  Area,
   AuthResponse,
   AuthTokens,
   AvailableCity,
@@ -71,6 +72,10 @@ export const getErrorMessage = (error: unknown, fallback = 'Something went wrong
   }
   return fallback;
 };
+
+/** 404 from GET /api/products/:id when the product exists but no partner serves the customer's area. */
+export const isNotInAreaError = (error: unknown): boolean =>
+  axios.isAxiosError(error) && !!(error.response?.data as { notInArea?: boolean } | undefined)?.notInArea;
 
 const sessionExpiredListeners = new Set<() => void>();
 
@@ -198,16 +203,44 @@ export const productAPI = {
         params: { ...params, merchantIds: merchantIds?.length ? merchantIds.join(',') : undefined },
       })
       .then((r) => r.data),
-  getProduct: (id: string) => api.get<Product>(`/products/${id}`).then((r) => r.data),
+  /** areaId: server resolves area price overrides; omitted ⇒ default prices. */
+  getProduct: (id: string, areaId?: string | null) =>
+    api.get<Product>(`/products/${id}`, { params: { areaId: areaId || undefined } }).then((r) => r.data),
   getCategories: () => api.get<Category[]>('/products/categories').then((r) => r.data),
+};
+
+// ─── Areas (routes/areas.js — Ranchi zones → areas, public) ─────────────────
+type AreaListPayload = Area[] | { areas?: Area[]; data?: Area[] };
+type AreaPayload = Area | null | { area?: Area | null; data?: Area | null };
+
+export const areaAPI = {
+  /** Active areas sorted zone → displayOrder. */
+  getAll: () =>
+    api.get<AreaListPayload>('/areas', SILENT).then(({ data }) => (Array.isArray(data) ? data : data.areas ?? data.data ?? [])),
+  /** Nearest area by coordinates (within radius), else pincode match, else null. */
+  resolve: (params: { lat?: number; lng?: number; pincode?: string }) =>
+    api.get<AreaPayload>('/areas/resolve', { ...SILENT, params }).then(({ data }) => {
+      if (!data) return null;
+      if ('_id' in data) return data;
+      return data.area ?? data.data ?? null;
+    }),
 };
 
 // ─── Orders (routes/orders.js) ───────────────────────────────────────────────
 export const orderAPI = {
-  /** Guest-accessible. addressId only honoured for logged-in users (city pricing). */
-  calculateCartTotals: (items: CartTotalsItemInput[], customerArea?: string | null, addressId?: string | null) =>
+  /** Guest-accessible. addressId only honoured for logged-in users (city pricing); areaId ⇒ area prices. */
+  calculateCartTotals: (
+    items: CartTotalsItemInput[],
+    customerArea?: string | null,
+    addressId?: string | null,
+    areaId?: string | null,
+  ) =>
     api
-      .post<CartTotals>('/orders/calculate-cart-totals', { items, customerArea, addressId }, SILENT)
+      .post<CartTotals>(
+        '/orders/calculate-cart-totals',
+        { items, customerArea, addressId, areaId: areaId || undefined },
+        SILENT,
+      )
       .then((r) => r.data),
   createOrder: (body: CreateOrderInput) => api.post<CreateOrderResponse>('/orders', body).then((r) => r.data),
   /** ₹50 off the first app order (customer only). Silent: the offer UI is optional. */

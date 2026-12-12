@@ -3,9 +3,10 @@ import React, { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
-import { Button, Card, EmptyState, Icon, Screen, ScreenHeader, Skeleton, Text } from '../../components/ui';
+import { AreaChip, Button, Card, EmptyState, Icon, Screen, ScreenHeader, Skeleton, Text } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCart } from '../../contexts/CartContext';
+import { useLocation } from '../../contexts/LocationContext';
 import { useAuthGate } from '../../hooks/useAuthGate';
 import { useBulkWhatsApp } from '../../hooks/useBulkWhatsApp';
 import { useAppOffer, useCartTotals, usePublicSettings } from '../../hooks/queries';
@@ -22,6 +23,7 @@ export default function CartScreen({ navigation }: MainTabScreenProps<'CartTab'>
   const { t } = useTranslation('cart');
   const { cart, isHydrated, removeFromCart, updateQuantity, clearCart, syncCartPrices } = useCart();
   const { isAuthenticated } = useAuth();
+  const { areaId } = useLocation();
   const requireAuth = useAuthGate();
   const { getCartWhatsAppLink, openCartWhatsApp, callNumber, callToOrder } = useBulkWhatsApp();
   const { data: settings } = usePublicSettings();
@@ -36,7 +38,7 @@ export default function CartScreen({ navigation }: MainTabScreenProps<'CartTab'>
   useFocusEffect(
     useCallback(() => {
       if (hasItemsRef.current) void syncRef.current();
-    }, [isAuthenticated]),
+    }, [isAuthenticated, areaId]),
   );
 
   const localTotal = cart.reduce((sum, item) => sum + lineTotal(item, cart), 0);
@@ -118,6 +120,7 @@ export default function CartScreen({ navigation }: MainTabScreenProps<'CartTab'>
       />
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <AreaChip />
         <Card padding={0} style={styles.itemsCard}>
           {cart.map((item, index) => (
             <Animated.View

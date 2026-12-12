@@ -5,6 +5,17 @@ import { toast } from 'react-hot-toast';
 import i18n from '../i18n';
 import { reverseGeocode } from '../services/geocodingService';
 import { normalizeCityName } from '../utils/cityNameMapping';
+import { getAreas, resolveArea, toAreaList } from '../services/areaParams';
+
+const MANUAL_AREA_KEY = 'selectedArea';
+const readManualArea = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MANUAL_AREA_KEY) || 'null');
+    return saved?._id ? saved : null;
+  } catch {
+    return null;
+  }
+};
 
 // ─── DEFAULT CITY FOR GUEST VISITORS ─────────────────────────────────────────
 // Guests must NEVER be walled off from the catalog (GA Jun 2026: ~95% of paid
@@ -49,6 +60,54 @@ export const LocationProvider = ({ children }) => {
   const [addresses, setAddresses] = useState([]);
   const [selectedCity, setSelectedCity] = useState(prerenderedLocation?.selectedCity ?? null);
   const [cityMerchantIds, setCityMerchantIds] = useState(prerenderedLocation?.cityMerchantIds ?? []);
+  // Ranchi area (zone → area) for area-wise prices. Unresolved ⇒ null ⇒ no
+  // areaId is sent and every price stays the default ("All Ranchi").
+  const [areas, setAreas] = useState([]);
+  const [resolvedArea, setResolvedArea] = useState(null);
+  const [manualArea, setManualAreaState] = useState(() => (isPrerender ? null : readManualArea()));
+
+  useEffect(() => {
+    if (isPrerender) return;
+    getAreas()
+      .then(data => setAreas(toAreaList(data)))
+      .catch(error => console.error('Failed to load areas:', error));
+  }, []);
+
+  // Area from the selected delivery address (its saved areaId, else resolved
+  // from coordinates/pincode); guests resolve from their GPS city instead.
+  const areaSource = selectedAddress || selectedCity;
+  const sourceAreaId = areaSource?.areaId?._id || areaSource?.areaId || null;
+  const sourceLat = areaSource?.coordinates?.latitude ?? null;
+  const sourceLng = areaSource?.coordinates?.longitude ?? null;
+  const sourcePincode = areaSource?.pincode || null;
+  useEffect(() => {
+    if (isPrerender) return undefined;
+    if (sourceAreaId) {
+      setResolvedArea({ _id: sourceAreaId });
+      return undefined;
+    }
+    let cancelled = false;
+    resolveArea({ lat: sourceLat, lng: sourceLng, pincode: sourcePincode })
+      .then(area => { if (!cancelled) setResolvedArea(area?._id ? area : null); })
+      .catch(() => { if (!cancelled) setResolvedArea(null); });
+    return () => { cancelled = true; };
+  }, [sourceAreaId, sourceLat, sourceLng, sourcePincode]);
+
+  const setManualArea = (area) => {
+    if (area?._id) {
+      const { _id, name, zone } = area;
+      localStorage.setItem(MANUAL_AREA_KEY, JSON.stringify({ _id, name, zone }));
+      setManualAreaState({ _id, name, zone });
+    } else {
+      localStorage.removeItem(MANUAL_AREA_KEY);
+      setManualAreaState(null);
+    }
+  };
+
+  const rawArea = manualArea || resolvedArea;
+  // Fill name/zone from the area list (an address only stores areaId)
+  const area = rawArea ? (areas.find(a => a._id === rawArea._id) || rawArea) : null;
+  const areaId = area?._id || null;
 
   useEffect(() => {
     if (isPrerender) latestGuestLocation = { selectedCity, cityMerchantIds, locationInfo };
@@ -372,9 +431,15 @@ export const LocationProvider = ({ children }) => {
     });
   };
 
+  // An explicitly chosen delivery address / GPS fix replaces a manual area pick.
+  const selectAddress = async (address) => {
+    setManualArea(null);
+    await handleAddressChange(address);
+  };
+
   const value = {
     selectedAddress,
-    setSelectedAddress: handleAddressChange,
+    setSelectedAddress: selectAddress,
     nearbyMerchants,
     merchantIds,
     isLoadingMerchants,
@@ -387,7 +452,15 @@ export const LocationProvider = ({ children }) => {
     cityMerchantIds,
     fetchMerchantsByCity,
     clearSelectedCity,
-    requestLocationPermission,
+    requestLocationPermission: async () => {
+      const result = await requestLocationPermission();
+      setManualArea(null);
+      return result;
+    },
+    areas,
+    area,
+    areaId,
+    setManualArea,
   };
 
   return (

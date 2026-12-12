@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { toast } from 'react-hot-toast';
 import { abandonedCartAPI, productAPI } from '../services/api';
+import { useLocation } from './LocationContext';
 import analytics from '../services/analytics';
 import { priceUnit } from '../utils/rates';
 import { groupQuantities, lineTotal } from '../utils/bulkPricing';
@@ -32,6 +33,7 @@ const getGuestId = () => {
 
 export const CartProvider = ({ children }) => {
   const [cart, setCart] = useState([]);
+  const { areaId } = useLocation();
   const [cartCity, setCartCity] = useState(null);
   const [loading, setLoading] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
@@ -76,7 +78,7 @@ export const CartProvider = ({ children }) => {
     validatedRef.current = true;
     const ids = [...new Set(cart.map(item => item._id))];
     Promise.all(ids.map(id =>
-      productAPI.getById(id)
+      productAPI.getById(id, areaId)
         .then(p => ({ id, ok: p && p.enabled !== false, bulkTiers: p?.bulkTiers || [], bulkMode: p?.bulkMode || 'flat' }))
         .catch(err => ({ id, ok: err?.response?.status !== 404 }))
     )).then(results => {
@@ -210,7 +212,7 @@ export const CartProvider = ({ children }) => {
       const freshProducts = await Promise.all(
         productIds.map(async (id) => {
           try {
-            const response = await productAPI.getProduct(id);
+            const response = await productAPI.getProduct(id, areaId);
             return response.data;
           } catch {
             return null;
