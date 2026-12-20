@@ -25,10 +25,31 @@ const normalizePhone = (value) => {
   return /^[6-9]\d{9}$/.test(digits) ? digits : null;
 };
 
-/** "₹ 20,620" / "20620.5" → 20620.5 */
+/**
+ * "₹ 20,620" / "Rs. 20,620" / "20,620.50/-" / "INR 1,00,000.00" → number; "(1,200)" / "-1,200" → -1200.
+ * Blank → 0. Anything else (two numbers, stray letters) → null so the bill is flagged, never guessed.
+ */
 const parseAmount = (value) => {
-  const n = Number(String(value ?? '').replace(/[^\d.-]/g, ''));
-  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+  let s = String(value ?? '').trim();
+  if (!s) return 0;
+  let negative = false;
+  const paren = s.match(/^\((.*)\)$/);
+  if (paren) {
+    negative = true;
+    s = paren[1].trim();
+  }
+  s = s
+    .replace(/^(₹|rs\.?|inr)\s*/i, '')
+    .replace(/\s*\/-$/, '')
+    .replace(/,/g, '');
+  if (s.startsWith('-')) {
+    negative = !negative;
+    s = s.slice(1).trim();
+  }
+  s = s.replace(/^(₹|rs\.?|inr)\s*/i, ''); // "-₹500"
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(s)) return null;
+  const n = Math.round(Number(s) * 100) / 100;
+  return negative && n !== 0 ? -n : n;
 };
 
 /** "15 Nov 26" / "15-Nov-2026" / "15/11/2026" → "2026-11-15" (null if unreadable). */
@@ -47,7 +68,9 @@ const parseDate = (value) => {
   }
   y = Number(y) < 100 ? 2000 + Number(y) : Number(y);
   d = Number(d);
-  if (m === undefined || m < 0 || m > 11 || d < 1 || d > 31) return null;
+  if (m === undefined || m < 0 || m > 11 || d < 1) return null;
+  // Day must exist in that month (rejects 31 Feb, 31 Apr, 29 Feb of non-leap years)
+  if (d > new Date(Date.UTC(y, m + 1, 0)).getUTCDate()) return null;
   return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 };
 
@@ -79,14 +102,16 @@ function findHeader(rows) {
 }
 
 /**
- * @returns {{ bills: object[], rowsRead: number }} — one entry per sale bill.
+ * @returns {{ bills: object[], rejected: {billNo: string, reason: 'bad_date', value: string}[], rowsRead: number }}
+ *   — one entry per sale bill; rows with a bill number but an impossible/unreadable date are listed in `rejected`.
  * Bills without a valid phone are returned with phone=null so the admin can see why they're skipped.
  * @throws Error with a user-facing message when the file isn't a readable sales report.
  */
 function parseBillReport(buffer) {
   let workbook;
   try {
-    workbook = XLSX.read(buffer, { type: 'buffer', cellDates: false });
+    // codepage 65001: CSV exports are UTF-8 (₹, Hindi names); ignored for .xls/.xlsx
+    workbook = XLSX.read(buffer, { type: 'buffer', cellDates: false, codepage: 65001 });
   } catch {
     throw new Error('Could not read the file. Upload the sales report exported as Excel (.xls/.xlsx) or CSV.');
   }
@@ -98,15 +123,23 @@ function parseBillReport(buffer) {
     if (!header) continue;
     const { col } = header;
     const bills = [];
+    const rejected = []; // bill rows that can't be used, with the reason (shown to the admin, never sent)
     for (const row of rows.slice(header.index + 1)) {
       const billNo = String(row[col.billNo] ?? '').trim();
-      const iso = parseDate(row[col.date]);
-      if (!billNo || !iso) continue; // blank/total/footer rows
+      const rawDate = String(row[col.date] ?? '').trim();
+      const iso = parseDate(rawDate);
+      if (!billNo) continue; // blank/total/footer rows
+      if (!iso) {
+        if (rawDate) rejected.push({ billNo, reason: 'bad_date', value: rawDate }); // no date at all = footer row
+        continue;
+      }
       const type = col.type !== undefined ? String(row[col.type]).toUpperCase() : 'SALE';
       if (!type.includes('SALE') || type.includes('RETURN')) continue; // only sale invoices
       const total = parseAmount(row[col.total]);
       const received = col.received !== undefined ? parseAmount(row[col.received]) : total;
-      const balance = col.balance !== undefined ? parseAmount(row[col.balance]) : Math.max(0, total - received);
+      const balance = col.balance !== undefined
+        ? parseAmount(row[col.balance])
+        : total !== null && received !== null ? Math.max(0, Math.round((total - received) * 100) / 100) : null;
       bills.push({
         key: billKey(billNo, iso),
         billNo,
@@ -119,9 +152,12 @@ function parseBillReport(buffer) {
         balance,
       });
     }
-    return { bills, rowsRead: rows.length };
+    return { bills, rejected, rowsRead: rows.length };
   }
   throw new Error('This file has no sales bills. It needs columns for Bill/Inv No., Date, Phone and Total.');
 }
 
-module.exports = { parseBillReport, normalizePhone, formatAmount, billKey, dateLabel };
+/** A bill can be messaged only with a readable, positive total (credit notes / unreadable amounts are not bills). */
+const hasValidAmount = (bill) => bill.total !== null && bill.total > 0 && bill.received !== null && bill.balance !== null;
+
+module.exports = { parseBillReport, parseAmount, parseDate, hasValidAmount, normalizePhone, formatAmount, billKey, dateLabel };

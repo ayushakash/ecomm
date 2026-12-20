@@ -14,7 +14,8 @@
     "quantity": "Quantity — tap to type",
     "typeHint": "Tap number to type",
     "bulkApplied": "Bulk rate {{qty}}+ · ₹{{off}} off/{{unit}}",
-    "nextTier": "Add {{count}} more to get {{price}}/{{unit}}"
+    "nextTier": "Add {{count}} more to get {{price}}/{{unit}}",
+    "priceChanged": "Price updated for {{name}}: ₹{{from}} → ₹{{to}}"
   },
   "continueShopping": "Continue Shopping",
   "summary": {
@@ -27,7 +28,9 @@
     "free": "FREE",
     "platformFee": "Platform Fee",
     "total": "Total",
-    "updatingPrices": "Updating prices..."
+    "updatingPrices": "Updating prices...",
+    "addForFreeDelivery": "Add ₹{{amount}} more for free delivery",
+    "appFirstOrder": "App first-order discount"
   },
   "loginRequired": {
     "title": "Login required",

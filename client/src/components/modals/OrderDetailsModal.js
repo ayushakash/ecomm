@@ -1,50 +1,18 @@
 import React, { useState } from 'react';
-import { toast } from 'react-hot-toast';
 import { XMarkIcon } from '@heroicons/react/24/outline';
-import GSTInvoicePreview from './GSTInvoicePreview';
+import InvoiceModal, { useInvoiceInfo } from '../invoice/InvoiceModal';
+import BillSummary from '../invoice/BillSummary';
+import { buildInvoice, formatRupees } from '../../utils/invoice';
 import { useTranslation } from 'react-i18next';
 
 const OrderDetailsModal = ({ show, onHide, order }) => {
   const { t } = useTranslation('orders');
-  const [sendingGSTBill, setSendingGSTBill] = useState(false);
-  const [showGSTPreview, setShowGSTPreview] = useState(false);
-  const [gstBillForm, setGstBillForm] = useState({
-    email: '',
-    whatsapp: ''
-  });
+  const [showInvoice, setShowInvoice] = useState(false);
+  const invoiceInfo = useInvoiceInfo();
 
   if (!show || !order) return null;
 
-  const handleSendGSTBill = async (method) => {
-    if (method === 'email' && !gstBillForm.email) {
-      toast.error(t('modal.gst.enterEmail'));
-      return;
-    }
-
-    if (method === 'whatsapp' && !gstBillForm.whatsapp) {
-      toast.error(t('modal.gst.enterWhatsapp'));
-      return;
-    }
-
-    setSendingGSTBill(true);
-    try {
-      // TODO: Replace with actual API call when backend endpoint is ready
-      await new Promise(resolve => setTimeout(resolve, 1500)); // Simulate API call
-
-      if (method === 'email') {
-        toast.success(t('modal.gst.sentEmail', { email: gstBillForm.email }));
-      } else {
-        toast.success(t('modal.gst.sentWhatsapp', { number: gstBillForm.whatsapp }));
-      }
-
-      // Reset form
-      setGstBillForm({ email: '', whatsapp: '' });
-    } catch (error) {
-      toast.error(t('modal.gst.sendFailed'));
-    } finally {
-      setSendingGSTBill(false);
-    }
-  };
+  const bill = buildInvoice(order, invoiceInfo);
 
   const getStatusColor = (status) => {
     switch (status) {
@@ -96,7 +64,7 @@ const OrderDetailsModal = ({ show, onHide, order }) => {
             </div>
             <div className="bg-green-50 p-4 rounded-xl border border-green-200">
               <div className="text-sm text-green-600 font-medium mb-1">{t('price.totalAmount')}</div>
-              <div className="text-2xl font-bold text-gray-900">₹{order.totalAmount?.toLocaleString()}</div>
+              <div className="text-2xl font-bold text-gray-900">{formatRupees(bill.grandTotal)}</div>
             </div>
             <div className="bg-purple-50 p-4 rounded-xl border border-purple-200">
               <div className="text-sm text-purple-600 font-medium mb-1">{t('payment.method')}</div>
@@ -198,10 +166,10 @@ const OrderDetailsModal = ({ show, onHide, order }) => {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right text-gray-700">
-                        ₹{item.unitPrice?.toLocaleString()}
+                        {formatRupees(item.unitPrice)}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold text-gray-900">
-                        ₹{((item.unitPrice || 0) * (item.quantity || 0)).toLocaleString()}
+                        {formatRupees(item.totalPrice ?? (item.unitPrice || 0) * (item.quantity || 0))}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span className={`px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(item.itemStatus)}`}>
@@ -227,142 +195,26 @@ const OrderDetailsModal = ({ show, onHide, order }) => {
             </div>
           </div>
 
-          {/* Pricing Breakdown */}
+          {/* Pricing Breakdown (same figures as the bill) */}
           <div className="bg-gray-50 p-5 rounded-xl border border-gray-200">
             <h3 className="text-lg font-bold text-gray-900 mb-4">{t('price.title')}</h3>
-            <div className="space-y-2">
-              <div className="flex justify-between text-gray-700">
-                <span>{t('price.taxable')}:</span>
-                <span className="font-medium">₹{((order.subtotal || 0) - (order.tax || 0))?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-              </div>
-              <div className="flex justify-between text-gray-700">
-                <span>{t('price.gst')}:</span>
-                <span className="font-medium">₹{order.tax?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-              </div>
-              <div className="flex justify-between text-gray-700 pb-2 border-b-2 border-gray-300">
-                <span className="font-semibold">{t('price.subtotalIncGst')}:</span>
-                <span className="font-semibold">₹{order.subtotal?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-              </div>
-              <div className="flex justify-between text-gray-700">
-                <span>{t('price.deliveryCharge')}:</span>
-                <span className="font-medium">₹{order.deliveryCharge?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-              </div>
-              {order.platformFee > 0 && (
-                <div className="flex justify-between text-gray-700">
-                  <span>{t('price.platformFee')}:</span>
-                  <span className="font-medium">₹{order.platformFee?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                </div>
-              )}
-              {order.appFirstOrderDiscount > 0 && (
-                <div className="flex justify-between text-green-700">
-                  <span>{t('price.appFirstOrder')}:</span>
-                  <span className="font-medium">−₹{order.appFirstOrderDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                </div>
-              )}
-              <div className="border-t-2 border-gray-300 pt-2 mt-2">
-                <div className="flex justify-between text-lg font-bold text-gray-900">
-                  <span>{t('price.totalAmount')}:</span>
-                  <span>₹{order.totalAmount?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                </div>
-              </div>
-            </div>
+            <BillSummary bill={bill} />
           </div>
 
           {/* GST Invoice Required */}
-          {order.requireGSTBill && (
+          {(order.gstInvoiceRequested || order.requireGSTBill) && (
             <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-xl">
-              <div className="flex items-center">
-                <svg className="w-5 h-5 text-amber-600 mr-2" fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
-                </svg>
-                <span className="font-semibold text-amber-800">{t('modal.gst.requested')}</span>
-              </div>
+              <span className="font-semibold text-amber-800">{t('modal.gst.requested')}</span>
+              {order.buyerGstin && <span className="ml-2 text-amber-900">GSTIN: {order.buyerGstin}</span>}
             </div>
           )}
 
-          {/* GST Invoice Actions Section */}
-          <div className="bg-gradient-to-r from-indigo-50 to-purple-50 p-6 rounded-xl border border-indigo-200">
-            <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center">
-              <svg className="w-5 h-5 mr-2 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
-              {t('modal.gst.actions')}
-            </h3>
-
-            {/* Preview GST Invoice Button */}
-            <div className="mb-6">
-              <button
-                onClick={() => setShowGSTPreview(true)}
-                className="w-full px-6 py-4 bg-gradient-to-r from-blue-600 to-blue-700 text-white rounded-xl font-bold shadow-lg hover:shadow-xl hover:from-blue-700 hover:to-blue-800 transform hover:scale-105 transition-all duration-200 flex items-center justify-center gap-3"
-              >
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                </svg>
-                {t('modal.gst.preview')}
-              </button>
-            </div>
-
-            <div className="border-t border-indigo-300 pt-6 mb-4">
-              <h4 className="text-md font-bold text-gray-800 mb-3">{t('modal.gst.sendManually')}</h4>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Send via Email */}
-              <div className="bg-white p-4 rounded-lg border border-gray-200">
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  📧 {t('modal.gst.viaEmail')}
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="email"
-                    placeholder="customer@example.com"
-                    value={gstBillForm.email}
-                    onChange={(e) => setGstBillForm({ ...gstBillForm, email: e.target.value })}
-                    className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                  />
-                  <button
-                    onClick={() => handleSendGSTBill('email')}
-                    disabled={sendingGSTBill || !gstBillForm.email}
-                    className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                  >
-                    {sendingGSTBill ? t('modal.gst.sending') : t('modal.gst.send')}
-                  </button>
-                </div>
-                <p className="text-xs text-gray-500 mt-2">{t('modal.gst.default', { value: order.customerId?.email || t('modal.gst.noEmail') })}</p>
-              </div>
-
-              {/* Send via WhatsApp */}
-              <div className="bg-white p-4 rounded-lg border border-gray-200">
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  📱 {t('modal.gst.viaWhatsapp')}
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="tel"
-                    placeholder="9876543210"
-                    value={gstBillForm.whatsapp}
-                    onChange={(e) => setGstBillForm({ ...gstBillForm, whatsapp: e.target.value })}
-                    className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                  />
-                  <button
-                    onClick={() => handleSendGSTBill('whatsapp')}
-                    disabled={sendingGSTBill || !gstBillForm.whatsapp}
-                    className="px-4 py-2 bg-green-600 text-white rounded-lg font-medium hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                  >
-                    {sendingGSTBill ? t('modal.gst.sending') : t('modal.gst.send')}
-                  </button>
-                </div>
-                <p className="text-xs text-gray-500 mt-2">{t('modal.gst.default', { value: order.customerPhone || t('modal.gst.noPhone') })}</p>
-              </div>
-            </div>
-
-            <div className="mt-3 p-3 bg-blue-50 rounded-lg border border-blue-200">
-              <p className="text-xs text-blue-700">
-                <strong>{t('modal.gst.noteLabel')}</strong> {t('modal.gst.note')}
-              </p>
-            </div>
-          </div>
+          <button
+            onClick={() => setShowInvoice(true)}
+            className="w-full px-6 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700"
+          >
+            {bill.kind === 'tax' ? t('modal.gst.preview') : t('modal.gst.previewBill')}
+          </button>
         </div>
 
         {/* Footer */}
@@ -378,12 +230,7 @@ const OrderDetailsModal = ({ show, onHide, order }) => {
         </div>
       </div>
 
-      {/* GST Invoice Preview Modal */}
-      <GSTInvoicePreview
-        show={showGSTPreview}
-        onHide={() => setShowGSTPreview(false)}
-        order={order}
-      />
+      {showInvoice && <InvoiceModal admin order={order} onClose={() => setShowInvoice(false)} />}
     </div>
   );
 };

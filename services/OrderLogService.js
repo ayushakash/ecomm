@@ -5,6 +5,10 @@ class OrderLogService {
   // Add lifecycle event to order (single object approach)
   async addLifecycleEvent(orderId, eventType, triggeredBy, metadata = {}, eventDescription = '') {
     try {
+      // $push skips schema validation; an unknown type stored here would fail every later order.save()
+      if (!Order.LIFECYCLE_EVENTS.includes(eventType)) {
+        throw new Error(`Unknown order lifecycle event: ${eventType}`);
+      }
       const order = await Order.findById(orderId);
       if (!order) {
         throw new Error('Order not found');
@@ -376,6 +380,9 @@ class OrderLogService {
     const descriptions = {
       order_created: `Order ${orderData.orderNumber} was created`,
       order_assigned: `Order ${orderData.orderNumber} was assigned to merchant`,
+      order_claimed: `An item of order ${orderData.orderNumber} was claimed by a merchant`,
+      order_status_updated: `Status of an item in order ${orderData.orderNumber} was updated`,
+      item_cancelled: `An item of order ${orderData.orderNumber} was cancelled`,
       order_accepted: `Order ${orderData.orderNumber} was accepted by merchant`,
       order_rejected: `Order ${orderData.orderNumber} was rejected by merchant`,
       order_shipped: `Order ${orderData.orderNumber} has been shipped`,

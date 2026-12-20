@@ -5,6 +5,7 @@ import { useLocation } from './LocationContext';
 import analytics from '../services/analytics';
 import { priceUnit } from '../utils/rates';
 import { groupQuantities, lineTotal } from '../utils/bulkPricing';
+import { round2, serverLine } from '../utils/pricingUtils';
 
 const CartContext = createContext();
 
@@ -204,53 +205,23 @@ export const CartProvider = ({ children }) => {
   const isInCart = (productId) =>
     cart.some(item => item._id === productId);
 
-  // Sync cart prices from backend
-  const syncCartPrices = async (productAPI) => {
-    if (cart.length === 0) return;
-    try {
-      const productIds = [...new Set(cart.map(item => item._id))];
-      const freshProducts = await Promise.all(
-        productIds.map(async (id) => {
-          try {
-            const response = await productAPI.getProduct(id, areaId);
-            return response.data;
-          } catch {
-            return null;
-          }
-        })
-      );
-
-      let updatedCount = 0;
-      setCart(prevCart =>
-        prevCart.map(item => {
-          const freshProduct = freshProducts.find(p => p && p._id === item._id);
-          if (!freshProduct) return item;
-
-          // For variant items, find the matching variant price
-          let freshPrice = freshProduct.price;
-          if (item.variantLabel && freshProduct.variants?.length) {
-            const freshVariant = freshProduct.variants.find(v => v.label === item.variantLabel);
-            if (freshVariant) freshPrice = freshVariant.price;
-          }
-
-          const freshTiers = freshProduct.bulkTiers || [];
-          const freshMode = freshProduct.bulkMode || 'flat';
-          const tiersChanged = JSON.stringify(freshTiers) !== JSON.stringify(item.bulkTiers || [])
-            || freshMode !== (item.bulkMode || 'flat');
-          if (freshPrice !== item.price || tiersChanged) {
-            if (freshPrice !== item.price) updatedCount++;
-            return { ...item, price: freshPrice, bulkTiers: freshTiers, bulkMode: freshMode };
-          }
-          return item;
-        })
-      );
-
-      if (updatedCount > 0) {
-        console.log(`✅ Updated ${updatedCount} product price(s) in cart`);
-      }
-    } catch (error) {
-      console.error('Error syncing cart prices:', error);
-    }
+  /**
+   * Adopt the server's prices (calculate-cart-totals response) as the cart's list prices.
+   * The server is the source of truth: admin price edits and the delivery address's area land here.
+   * @returns {Array<{ name: string, variantLabel: (string|null), from: number, to: number }>} lines whose price changed
+   */
+  const applyServerPrices = (pricing) => {
+    const changed = [];
+    const next = cart.map(item => {
+      const line = serverLine(pricing, item);
+      if (!line) return item;
+      const price = round2(line.unitPrice + (line.bulkDiscountPerUnit || 0));
+      if (price === item.price) return item;
+      changed.push({ name: item.name, variantLabel: item.variantLabel || null, from: item.price, to: price });
+      return { ...item, price };
+    });
+    if (changed.length) setCart(next);
+    return changed;
   };
 
   const value = {
@@ -267,7 +238,7 @@ export const CartProvider = ({ children }) => {
     getCartCount,
     getCartItem,
     isInCart,
-    syncCartPrices,
+    applyServerPrices,
   };
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

@@ -82,7 +82,8 @@
     "badges": {
       "fastDelivery": "⚡ Delivery in 60 min — Ranchi",
       "payOnDelivery": "💵 Pay on Delivery",
-      "genuine": "✓ 100% genuine · GST billing"
+      "genuine": "✓ 100% genuine · Bill with every order",
+      "genuineGst": "✓ 100% genuine · GST billing"
     },
     "selectSize": "Select Size",
     "required": "(required)",
@@ -101,8 +102,10 @@
     "priceTable": {
       "heading": "{{name}} price in Ranchi by size",
       "size": "Size",
-      "price": "Price (incl. GST)",
-      "outOfStock": "Out of stock"
+      "outOfStock": "Out of stock",
+      "price_plain": "Price",
+      "price_inclGst": "Price (incl. GST)",
+      "price_plusGst": "Price (+ GST)"
     },
     "home": "Home",
     "allProducts": "Products",

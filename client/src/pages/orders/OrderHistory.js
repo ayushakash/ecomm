@@ -1,30 +1,39 @@
 import React, { useState } from "react";
 import { PageSpinner } from '../../components/ui/Spinner';
 import { Link } from "react-router-dom";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { orderAPI } from "../../services/api";
 import { toast } from 'react-hot-toast';
 import ConfirmationModal from "../../components/ui/ConfirmationModal";
 import { useTranslation } from 'react-i18next';
 import { IMAGE_SIZES, productImageProps } from '../../utils/productImage';
+import InvoiceModal, { useInvoiceInfo } from '../../components/invoice/InvoiceModal';
+import BillSummary from '../../components/invoice/BillSummary';
+import { buildInvoice, formatRupees } from '../../utils/invoice';
+import ListPager from '../../components/ui/ListPager';
+import { CurrencyRupeeIcon } from '@heroicons/react/24/outline';
 
 const OrderHistory = () => {
   const { t } = useTranslation('orders');
   const queryClient = useQueryClient();
+  // 10 orders per page, newest first (the API pages; older orders are on later pages)
+  const [page, setPage] = useState(1);
   const { data: orderList, isLoading, error, refetch, isFetching } = useQuery({
-    queryKey: ["orders"],
-    queryFn: () => orderAPI.getOrders(),
+    queryKey: ["orders", "mine", page],
+    queryFn: () => orderAPI.getOrders({ page, limit: 10 }),
+    placeholderData: keepPreviousData,
     staleTime: 0, // Data is always considered stale
     cacheTime: 5 * 60 * 1000, // Keep cache for 5 minutes
     refetchOnWindowFocus: true, // Refetch when user focuses window
     refetchOnReconnect: true, // Refetch when internet reconnects
     refetchOnMount: 'always', // Always refetch on mount to get fresh data
   });
-  console.log('OrderList data:', orderList);
 
   const [openOrder, setOpenOrder] = useState(null);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [orderToCancel, setOrderToCancel] = useState(null);
+  const [billOrder, setBillOrder] = useState(null);
+  const invoiceInfo = useInvoiceInfo();
 
   // Mutation for canceling order
   const cancelOrderMutation = useMutation({
@@ -152,10 +161,8 @@ const OrderHistory = () => {
                         <span>{new Date(order.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
                       </div>
                       <div className="flex items-center gap-1.5 font-semibold text-gray-900">
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 9a2 2 0 10-4 0v5a2 2 0 01-2 2h6m-6-4h4m8 0a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        <span>₹{(order.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                        <CurrencyRupeeIcon className="w-4 h-4" aria-hidden="true" />
+                        <span>{formatRupees(buildInvoice(order, invoiceInfo).grandTotal)}</span>
                       </div>
                     </div>
                   </div>
@@ -314,7 +321,7 @@ const OrderHistory = () => {
                               </span>
                             )}
                             <p className="text-xs sm:text-sm text-gray-600">
-                              {item.quantity || 0} x ₹{(item.unitPrice || 0).toLocaleString('en-IN')} {item.unit ? `/ ${item.unit}` : ''}
+                              {item.quantity || 0} x {formatRupees(item.unitPrice)} {item.unit ? `/ ${t(`rates:units.${item.unit}`, { defaultValue: item.unit })}` : ''}
                             </p>
                             {item.sku && (
                               <p className="text-xs text-gray-500 mt-0.5">SKU: {item.sku}</p>
@@ -323,7 +330,7 @@ const OrderHistory = () => {
 
                           <div className="flex-shrink-0 text-right">
                             <span className="font-bold text-gray-900 text-sm sm:text-base">
-                              ₹{((item.unitPrice || 0) * (item.quantity || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              {formatRupees(item.totalPrice ?? (item.unitPrice || 0) * (item.quantity || 0))}
                             </span>
                           </div>
                         </div>
@@ -339,39 +346,14 @@ const OrderHistory = () => {
                       </svg>
                       {t('price.title')}
                     </h4>
-                    <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-2">
-                      <div className="flex justify-between text-sm text-gray-700">
-                        <span>{t('price.taxable')}</span>
-                        <span className="font-medium">₹{((order.subtotal || 0) - (order.tax || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                      </div>
-                      <div className="flex justify-between text-sm text-gray-700">
-                        <span>{t('price.gst')}</span>
-                        <span className="font-medium">₹{(order.tax || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                      </div>
-                      <div className="flex justify-between text-sm text-gray-700 pb-2 border-b border-gray-300">
-                        <span className="font-semibold">{t('price.subtotalIncGst')}</span>
-                        <span className="font-semibold">₹{(order.subtotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                      </div>
-                      <div className="flex justify-between text-sm text-gray-700">
-                        <span>{t('price.deliveryCharge')}</span>
-                        <span className="font-medium">₹{(order.deliveryCharge || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                      </div>
-                      {order.platformFee && order.platformFee > 0 && (
-                        <div className="flex justify-between text-sm text-gray-700">
-                          <span>{t('price.platformFee')}</span>
-                          <span className="font-medium">₹{(order.platformFee || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                        </div>
-                      )}
-                      {order.appFirstOrderDiscount > 0 && (
-                        <div className="flex justify-between text-sm text-green-700">
-                          <span>{t('price.appFirstOrder')}</span>
-                          <span className="font-medium">−₹{order.appFirstOrderDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                        </div>
-                      )}
-                      <div className="border-t-2 border-gray-300 pt-2 mt-2 flex justify-between font-bold text-gray-900 text-base">
-                        <span>{t('price.totalAmount')}</span>
-                        <span className="text-primary-700">₹{(order.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                      </div>
+                    <div className="bg-white rounded-xl border border-gray-200 p-4">
+                      <BillSummary bill={buildInvoice(order, invoiceInfo)} />
+                      <button
+                        onClick={() => setBillOrder(order)}
+                        className="mt-3 text-sm font-semibold text-primary-700 hover:underline"
+                      >
+                        {t('invoice:view')}
+                      </button>
                     </div>
                   </div>
 
@@ -501,6 +483,17 @@ const OrderHistory = () => {
         </div>
       )}
 
+      {orderList.totalPages > 1 && (
+        <div className="mt-6">
+          <ListPager
+            page={page}
+            totalPages={orderList.totalPages}
+            onPage={(p) => { setPage(p); setOpenOrder(null); window.scrollTo({ top: 0 }); }}
+            labels={{ prev: t('history.pager.prev'), next: t('history.pager.next'), page: t('history.pager.page', { page, pages: orderList.totalPages }) }}
+          />
+        </div>
+      )}
+
       {/* Confirmation Modal */}
       <ConfirmationModal
         isOpen={showCancelModal}
@@ -515,6 +508,7 @@ const OrderHistory = () => {
         cancelText={t('cancel.keep')}
         isLoading={cancelOrderMutation.isLoading}
       />
+      {billOrder && <InvoiceModal order={billOrder} onClose={() => setBillOrder(null)} />}
     </div>
   );
 };

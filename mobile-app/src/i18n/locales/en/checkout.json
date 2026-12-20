@@ -11,7 +11,9 @@
     "cityMismatchTitle": "City mismatch",
     "cityMismatchMessage": "Cart contains items from {{cartCity}} but delivery address is in {{addressCity}}. Please clear your cart or select a {{cartCity}} address.",
     "undeliverable_one": "{{count}} item in your cart cannot be delivered to the selected address",
-    "undeliverable_other": "{{count}} items in your cart cannot be delivered to the selected address"
+    "undeliverable_other": "{{count}} items in your cart cannot be delivered to the selected address",
+    "gstinInvalid": "Enter a valid 15-character GSTIN or leave it blank",
+    "priceChanged": "Prices changed. Please check the new total and place the order again."
   },
   "clearCart": {
     "title": "Clear cart?",
@@ -65,8 +67,10 @@
   "bill": {
     "title": "Bill details",
     "gstToggle": "I need a GST invoice",
-    "gstToggleHint": "See a detailed GST breakdown and a sample invoice.",
-    "previewInvoice": "Preview sample invoice"
+    "gstToggleHint": "Get a GST tax invoice in your business name.",
+    "previewInvoice": "Preview sample invoice",
+    "gstinLabel": "Your GSTIN (optional, for business purchases)",
+    "gstinPlaceholder": "15-character GSTIN, e.g. 20ABCDE1234F1Z5"
   },
   "instructions": {
     "label": "Delivery instructions (optional)",
@@ -93,32 +97,6 @@
     "otpPlaceholder": "Enter OTP",
     "changeNumber": "Change number",
     "resendOtp": "Resend OTP"
-  },
-  "invoice": {
-    "title": "Tax invoice",
-    "subtitle": "Sample invoice — for preview only",
-    "close": "Close",
-    "from": "FROM",
-    "sellerNote": "Seller details appear on the final invoice",
-    "billTo": "BILL TO",
-    "placeholderName": "Customer Name",
-    "placeholderAddress": "Address Line 1",
-    "placeholderArea": "Area",
-    "placeholderCity": "City",
-    "phone": "Phone: {{phone}}",
-    "na": "N/A",
-    "number": "Invoice no.",
-    "date": "Date",
-    "payment": "Payment",
-    "cod": "COD",
-    "itemLine": "{{quantity}} {{unit}} × {{price}} (base {{base}}) · GST {{rate}}% {{gst}}",
-    "taxable": "Taxable amount (base)",
-    "gstAmount": "GST amount",
-    "subtotalIncGst": "Subtotal (inc. GST)",
-    "deliveryCharges": "Delivery charges",
-    "platformFee": "Platform fee",
-    "totalAmount": "Total amount",
-    "note": "Note: This is a sample invoice for preview purposes only. The actual invoice will be generated after order confirmation and will include additional details like invoice number, authorized signature, and official seal."
   },
   "success": {
     "title": "Order placed!",

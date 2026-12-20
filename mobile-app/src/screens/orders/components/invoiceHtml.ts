@@ -1,10 +1,11 @@
 /**
- * GST tax invoice markup. Port of client/src/components/modals/GSTInvoicePreview.js
- * (same seller block, sections, CGST/SGST split, amount in words and terms) as a
- * standalone HTML document for the WebView preview and expo-print.
+ * Bill / GST tax invoice markup for the WebView preview and expo-print, from utils/invoice.buildInvoice
+ * (same model and layout as the web InvoiceDocument). GST charged ⇒ per-line HSN, taxable value and a rate-wise
+ * CGST/SGST (or IGST) table, on a "Tax Invoice" when the seller has a GSTIN, else on a "Bill of Supply".
+ * Labels follow the app language (orders:invoiceDoc.*); amount in words stays English, as on the web bill.
  */
-import type { Order } from '../../../types/models';
-import { formatAmount, getDeliveryAddress, getItemLineTotal, isGstExclusive, numberToWords } from './orderUtils';
+import i18n from '../../../i18n';
+import { formatRupees, type Invoice } from '../../../utils/invoice';
 
 const escapeHtml = (value: unknown): string =>
   String(value ?? '')
@@ -14,151 +15,138 @@ const escapeHtml = (value: unknown): string =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-const amount = (value: number) =>
-  Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const tr = (key: string, options?: Record<string, unknown>) => escapeHtml(i18n.t(`orders:invoiceDoc.${key}`, options));
 
-export function buildInvoiceHtml(order: Order): string {
-  const address = getDeliveryAddress(order);
-  const customerEmail = order.customerId && typeof order.customerId === 'object' ? order.customerId.email : undefined;
-  const gst = order.tax || 0;
-  // Web assumes a GST-inclusive subtotal; exclusive-mode orders store it pre-GST.
-  const exclusive = isGstExclusive(order);
-  const taxable = exclusive ? order.subtotal || 0 : order.subtotalBeforeGST ?? (order.subtotal || 0) - gst;
-  const subtotalInclusive = exclusive ? (order.subtotal || 0) + gst : order.subtotal || 0;
-  const grandTotal = order.totalAmount || 0;
+const row = (label: string, value: string, cls = '') =>
+  `<div class="total-row ${cls}"><span>${label}</span><span>${escapeHtml(value)}</span></div>`;
 
-  const billTo = address
-    ? [
-        `<p class="strong">${escapeHtml(address.fullName || order.customerName)}</p>`,
-        `<p>${escapeHtml(address.addressLine1)}</p>`,
-        address.addressLine2 ? `<p>${escapeHtml(address.addressLine2)}</p>` : '',
-        address.landmark ? `<p>Landmark: ${escapeHtml(address.landmark)}</p>` : '',
-        `<p>${escapeHtml(address.area)}, ${escapeHtml(address.city)}</p>`,
-        `<p>${escapeHtml(address.state)} - ${escapeHtml(address.pincode)}</p>`,
-      ].join('')
-    : `<p class="strong">${escapeHtml(order.customerName)}</p><p>${escapeHtml(order.customerAddress)}${
-        order.customerArea ? `, ${escapeHtml(order.customerArea)}` : ''
-      }</p>`;
+export function buildInvoiceHtml(invoice: Invoice, { sample = false } = {}): string {
+  const { seller, buyer, showTax } = invoice;
+  const title = invoice.kind === 'tax' ? tr('taxInvoice') : tr('billOfSupply');
+  const multiplePartners = invoice.merchants.length > 1;
 
-  const rows = (order.items ?? [])
+  const lines = invoice.lines
     .map(
-      (item, index) => `<tr>
-        <td>${index + 1}</td>
-        <td class="strong">${escapeHtml(item.productName)}</td>
-        <td class="c">${escapeHtml(item.sku || 'N/A')}</td>
-        <td class="c strong">${escapeHtml(item.quantity)}</td>
-        <td class="c">${escapeHtml(item.unit || 'unit')}</td>
-        <td class="r">${amount(item.unitPrice)}</td>
-        <td class="r strong">${amount(getItemLineTotal(item))}</td>
+      (l) => `<tr>
+        <td>${l.sn}</td>
+        <td class="strong">${escapeHtml(l.name)}${
+          multiplePartners && l.soldBy ? `<p class="muted">${tr('fulfilledBy')}: ${escapeHtml(l.soldBy)}</p>` : ''}</td>
+        ${showTax ? `<td>${escapeHtml(l.hsn || '—')}</td>` : ''}
+        <td class="r">${escapeHtml(`${l.qty} ${l.unit ? i18n.t(`common:product.units.${l.unit}`, { defaultValue: l.unit }) : ''}`)}</td>
+        <td class="r">${formatRupees(l.rate)}</td>
+        ${showTax ? `<td class="r">${formatRupees(l.taxable)}</td><td class="r">${l.gstRate}% · ${formatRupees(l.gst)}</td>` : ''}
+        <td class="r strong">${formatRupees(l.amount)}</td>
       </tr>`,
     )
     .join('');
 
-  const totalRow = (label: string, value: number, cls = '') =>
-    `<div class="total-row ${cls}"><span>${label}</span><span>${formatAmount(value)}</span></div>`;
+  const rateTable = showTax
+    ? `<div class="tax-summary"><h3>${tr('taxSummary')}</h3><table><tbody>${invoice.rateTable
+        .map((r) =>
+          `<tr><td>${tr('taxableValue')} (${r.rate}%)</td><td class="r">${formatRupees(r.taxable)}</td></tr>`
+          + (invoice.interState
+            ? `<tr><td>IGST @ ${r.rate}%</td><td class="r">${formatRupees(r.igst)}</td></tr>`
+            : `<tr><td>CGST @ ${r.rate / 2}%</td><td class="r">${formatRupees(r.cgst)}</td></tr>`
+              + `<tr><td>SGST @ ${r.rate / 2}%</td><td class="r">${formatRupees(r.sgst)}</td></tr>`))
+        .join('')}</tbody></table></div>`
+    : invoice.cancelled ? '' : `<p class="muted">${tr('noGstCharged')}</p>`;
+
+  const platformFee = invoice.platformFeeTotal > 0
+    ? invoice.platformFeeGst > 0
+      ? row(tr('platformFee'), formatRupees(invoice.platformFeeBase)) + row(tr('platformFeeGst', { rate: 18 }), formatRupees(invoice.platformFeeGst))
+      : row(tr('platformFee'), formatRupees(invoice.platformFeeTotal))
+    : '';
 
   return `<!DOCTYPE html>
 <html><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>GST Invoice - ${escapeHtml(order.orderNumber)}</title>
+<title>${title} ${escapeHtml(invoice.number)}</title>
 <style>
   * { box-sizing: border-box; }
-  body { font-family: -apple-system, Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 20px; font-size: 13px; }
+  body { font-family: -apple-system, Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 16px; font-size: 13px; }
   .invoice { max-width: 800px; margin: 0 auto; }
   p { margin: 2px 0; }
-  .header { text-align: center; border-bottom: 4px solid #1e293b; padding-bottom: 16px; margin-bottom: 16px; }
-  .company { font-size: 26px; font-weight: 800; color: #334155; margin: 0 0 4px; }
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; border-bottom: 3px solid #1e293b; padding-bottom: 12px; margin-bottom: 12px; }
+  .title { font-size: 20px; font-weight: 800; text-transform: uppercase; }
+  .company { font-size: 18px; font-weight: 800; }
   .muted { color: #64748b; font-size: 12px; }
-  h2 { font-size: 20px; margin: 0 0 12px; }
   h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: #475569; margin: 0 0 6px; }
-  .grid { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px; }
-  .grid > div { flex: 1 1 240px; }
-  .kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
-  .kv span:first-child { color: #64748b; }
+  .parties { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   .strong { font-weight: 700; }
-  .table-wrap { overflow-x: auto; margin-bottom: 16px; }
+  .table-wrap { overflow-x: auto; margin-bottom: 12px; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th { background: #334155; color: #fff; padding: 8px 6px; text-align: left; border: 1px solid #cbd5e1; }
-  td { padding: 8px 6px; border: 1px solid #cbd5e1; vertical-align: top; }
-  .c { text-align: center; } .r { text-align: right; }
-  .totals { margin-left: auto; max-width: 340px; }
-  .total-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #e2e8f0; }
+  th { background: #f1f5f9; padding: 6px; text-align: left; border: 1px solid #cbd5e1; }
+  td { padding: 6px; border: 1px solid #cbd5e1; vertical-align: top; }
+  .r { text-align: right; }
+  .bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
+  .tax-summary { min-width: 220px; }
+  .totals { margin-left: auto; min-width: 260px; }
+  .total-row { display: flex; justify-content: space-between; padding: 4px 0; }
   .total-row span:last-child { font-weight: 600; }
-  .total-row.sub { border-bottom: 2px solid #94a3b8; }
-  .total-row.grand { border-top: 2px solid #1e293b; border-bottom: none; margin-top: 6px; padding-top: 10px; font-size: 16px; font-weight: 800; }
-  .words { margin-top: 10px; padding: 10px; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; }
-  .words p:first-child { font-size: 11px; font-weight: 700; color: #b45309; }
-  .words p:last-child { font-weight: 700; }
-  .terms { border-top: 2px solid #cbd5e1; margin-top: 20px; padding-top: 14px; }
-  .terms ol { margin: 0; padding-left: 18px; color: #475569; font-size: 11px; }
-  .sign { display: flex; justify-content: space-between; align-items: flex-end; border-top: 2px solid #cbd5e1; margin-top: 20px; padding-top: 14px; }
-  .line { border-top: 1px solid #94a3b8; width: 160px; margin-top: 40px; }
-  .footer { text-align: center; border-top: 1px solid #e2e8f0; margin-top: 20px; padding-top: 14px; }
+  .total-row.grand { border-top: 2px solid #1e293b; margin-top: 4px; padding-top: 8px; font-size: 16px; font-weight: 800; }
+  .footer { border-top: 1px solid #e2e8f0; margin-top: 16px; padding-top: 10px; }
+  .banner { border-radius: 8px; padding: 8px; margin-bottom: 12px; }
+  .sample { background: #fffbeb; border: 1px solid #fde68a; color: #b45309; }
+  .cancelled { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-weight: 700; }
 </style></head>
 <body><div class="invoice">
-  <div class="header">
-    <p class="company">CharDeevaari</p>
-    <p class="muted">E-Commerce Platform for Building Materials</p>
-    <p class="muted">Address: Business Tower, Tech Park, Bangalore - 560001<br/>
-    Email: support@chardeevari.in | Phone: +91-8553545862<br/>
-    <b>GSTIN: 29ABCDE1234F1Z5</b></p>
-  </div>
-
-  <h2>TAX INVOICE</h2>
-  <div class="grid">
+  ${sample ? `<p class="banner sample">${tr('sampleNote')}</p>` : ''}
+  ${invoice.cancelled ? `<p class="banner cancelled">${tr('cancelledNote')}</p>` : ''}
+  <div class="head">
     <div>
-      <h3>Invoice Details</h3>
-      <div class="kv"><span>Invoice No:</span><span class="strong">${escapeHtml(order.orderNumber)}</span></div>
-      <div class="kv"><span>Invoice Date:</span><span class="strong">${escapeHtml(new Date(order.createdAt).toLocaleDateString('en-IN'))}</span></div>
-      <div class="kv"><span>Payment Method:</span><span class="strong">${escapeHtml(order.paymentMethod?.toUpperCase() || 'COD')}</span></div>
-      <div class="kv"><span>Payment Status:</span><span class="strong">${escapeHtml(!order.paymentStatus || order.paymentStatus === 'pending' ? 'PAY ON DELIVERY' : order.paymentStatus.toUpperCase())}</span></div>
+      <p class="muted">${tr('seller')}</p>
+      <p class="company">${escapeHtml(seller.legalName)}</p>
+      ${seller.address ? `<p class="muted">${escapeHtml(seller.address)}</p>` : ''}
+      ${seller.phone ? `<p class="muted">${tr('phone')}: ${escapeHtml(seller.phone)}</p>` : ''}
+      ${seller.gstin ? `<p class="strong">GSTIN: ${escapeHtml(seller.gstin)}</p>` : ''}
+      <p class="muted">${escapeHtml(seller.stateName)} (${escapeHtml(seller.stateCode)})</p>
     </div>
-    <div>
-      <h3>Bill To</h3>
-      ${billTo}
-      <p style="margin-top:6px">Phone: ${escapeHtml(order.customerPhone)}</p>
-      ${customerEmail ? `<p>Email: ${escapeHtml(customerEmail)}</p>` : ''}
+    <div style="text-align:right">
+      <p class="title">${title}${invoice.cancelled ? ` · ${tr('cancelled')}` : ''}</p>
+      <p>${tr('number')}: <b>${sample ? tr('sampleNumber') : escapeHtml(invoice.number)}</b></p>
+      <p>${tr('date')}: ${escapeHtml(invoice.date.toLocaleDateString('en-IN'))}</p>
+      <p>${tr('payment')}: ${escapeHtml(invoice.paymentMethod)}</p>
+      <p>${tr('placeOfSupply')}: ${escapeHtml(`${invoice.placeOfSupply.name} (${invoice.placeOfSupply.code})`)}</p>
     </div>
   </div>
 
-  <div class="table-wrap"><table>
-    <thead><tr><th>S.No</th><th>Item Description</th><th class="c">HSN/SAC</th><th class="c">Qty</th><th class="c">Unit</th><th class="r">Rate (₹)</th><th class="r">Amount (₹)</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table></div>
-
-  <div class="totals">
-    ${totalRow('Taxable Amount (Base):', taxable)}
-    ${totalRow('CGST @ 9%:', gst / 2)}
-    ${totalRow('SGST @ 9%:', gst / 2)}
-    ${totalRow('Subtotal (Inc. GST):', subtotalInclusive, 'sub')}
-    ${order.deliveryCharge > 0 ? totalRow('Delivery Charges:', order.deliveryCharge) : ''}
-    ${(order.platformFee ?? 0) > 0 ? totalRow('Platform Fee:', order.platformFee ?? 0) : ''}
-    ${(order.appFirstOrderDiscount ?? 0) > 0
-      ? `<div class="total-row"><span>App First-Order Discount:</span><span>−${formatAmount(order.appFirstOrderDiscount ?? 0)}</span></div>`
+  <div class="parties">
+    <div>
+      <h3>${tr('billTo')}</h3>
+      <p class="strong">${escapeHtml(buyer.name)}</p>
+      ${buyer.address ? `<p>${escapeHtml(buyer.address)}</p>` : ''}
+      ${buyer.phone ? `<p>${tr('phone')}: ${escapeHtml(buyer.phone)}</p>` : ''}
+      ${buyer.gstin ? `<p class="strong">GSTIN: ${escapeHtml(buyer.gstin)}</p>` : ''}
+    </div>
+    ${invoice.merchants.length
+      ? `<div style="text-align:right"><h3>${tr('fulfilledBy')}</h3>${invoice.merchants.map((m) => `<p>${escapeHtml(m)}</p>`).join('')}</div>`
       : ''}
-    ${totalRow('Grand Total:', grandTotal, 'grand')}
-    <div class="words"><p>Total Amount (In Words):</p><p>${numberToWords(Math.round(grandTotal))} Rupees Only</p></div>
   </div>
 
-  <div class="terms">
-    <h3>Terms &amp; Conditions:</h3>
-    <ol>
-      <li>Goods once sold will not be taken back or exchanged.</li>
-      <li>All disputes are subject to Bangalore jurisdiction only.</li>
-      <li>Payment should be made within 7 days from the date of invoice.</li>
-      <li>Interest @ 18% p.a. will be charged on delayed payments.</li>
-      <li>This is a computer-generated invoice and does not require a signature.</li>
-    </ol>
-  </div>
+  ${invoice.lines.length ? `<div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>${tr('item')}</th>${showTax ? '<th>HSN</th>' : ''}<th class="r">${tr('qty')}</th><th class="r">${tr('rate')}</th>${
+      showTax ? `<th class="r">${tr('taxableValue')}</th><th class="r">GST</th>` : ''}<th class="r">${tr('amount')}</th></tr></thead>
+    <tbody>${lines}</tbody>
+  </table></div>` : ''}
 
-  <div class="sign">
-    <div><p class="muted">Customer Signature</p><div class="line"></div></div>
-    <div style="text-align:right"><p class="strong">For CharDeevaari</p><div class="line" style="margin-left:auto"></div><p class="muted">Authorized Signatory</p></div>
+  <div class="bottom">
+    ${rateTable}
+    <div class="totals">
+      ${showTax
+        ? row(tr('taxableValue'), formatRupees(invoice.goodsTaxable)) + row(tr('totalGst'), formatRupees(invoice.goodsGst)) + row(tr('goodsTotal'), formatRupees(invoice.goodsTotal))
+        : row(tr('goodsTotal'), formatRupees(invoice.goodsTotal))}
+      ${invoice.delivery > 0 ? row(tr('delivery'), formatRupees(invoice.delivery)) : ''}
+      ${platformFee}
+      ${invoice.discount > 0 ? row(tr('appFirstOrder'), `−${formatRupees(invoice.discount)}`) : ''}
+      ${row(tr('totalPayable'), formatRupees(invoice.grandTotal), 'grand')}
+      <p class="muted" style="margin-top:6px">${tr('amountInWords')}</p>
+      <p class="strong">${escapeHtml(invoice.amountInWords)}</p>
+    </div>
   </div>
 
   <div class="footer">
-    <p class="muted">This is a computer-generated invoice. For any queries, please contact our support team.</p>
-    <p class="muted">Generated on: ${escapeHtml(new Date().toLocaleString('en-IN'))}</p>
+    ${invoice.paymentMethod === 'COD' && !invoice.cancelled && invoice.grandTotal > 0 ? `<p class="muted">${tr('codNote')}</p>` : ''}
+    <p class="muted">${tr('computerGenerated')}</p>
   </div>
 </div></body></html>`;
 }

@@ -118,6 +118,44 @@ describe('Product Excel import/export', () => {
     expect(String(after.variants[0]._id)).toBe(keptId);
   });
 
+  it('rejects blank, ₹0, negative and 3-decimal prices and MRP below price; nothing is created', async () => {
+    const buf = await xlsx({
+      Products: [PRODUCT_HEADER,
+        ['', 'Blank price', 'd', 'Cement', '', 'bag', '', 5, 'Yes'],
+        ['', 'Zero price', 'd', 'Cement', '', 'bag', 0, 5, 'Yes'],
+        ['', 'Negative', 'd', 'Cement', '', 'bag', -10, 5, 'Yes'],
+        ['', 'Paise', 'd', 'Cement', '', 'bag', 12.345, 5, 'Yes'],
+        ['', 'Disabled draft', 'd', 'Cement', '', 'bag', '', 5, 'No']],
+      Variants: [VARIANT_HEADER, ['', 'Disabled draft', '8mm', 0, 1]]
+    });
+    const res = await importCatalog(buf);
+    expect(res.status).toBe(422);
+    const messages = res.body.errors.map((e) => `${e.row}:${e.message}`).join('\n');
+    expect(messages).toMatch(/2:.*Price is required \(more than ₹0\)/);
+    expect(messages).toMatch(/3:Price must be more than ₹0/);
+    expect(messages).toMatch(/4:Price must be more than ₹0/);
+    expect(messages).toMatch(/5:Price must be more than ₹0 with at most 2 decimals/);
+    expect(res.body.errors.find((e) => e.sheet === 'Variants').message).toMatch(/more than ₹0/);
+    expect(await Product.countDocuments()).toBe(0);
+
+    const mrp = await xlsx({ Products: [[...PRODUCT_HEADER, 'MRP'], ['', 'Cheap MRP', 'd', 'Cement', '', 'bag', 12, 5, 'Yes', 5]] });
+    const mrpRes = await importCatalog(mrp, true);
+    expect(mrpRes.status).toBe(422);
+    expect(mrpRes.body.errors[0].message).toMatch(/MRP ₹5 is lower than the price ₹12/);
+  });
+
+  it('keeps a 0 % GST rate and imports the HSN code', async () => {
+    const buf = await xlsx({
+      Products: [[...PRODUCT_HEADER, 'HSN'], ['B-1', 'Fly ash brick', 'd', 'Cement', '', 'piece', 8, 0, 'Yes', '6815']]
+    });
+    expect((await importCatalog(buf)).status).toBe(200);
+    const p = await Product.findOne({ sku: 'B-1' });
+    expect([p.gstRate, p.hsnCode]).toEqual([0, '6815']);
+
+    const bad = await xlsx({ Products: [[...PRODUCT_HEADER, 'HSN'], ['B-1', '', '', '', '', '', '', '', '', '25A']] });
+    expect((await importCatalog(bad, true)).body.errors[0].message).toMatch(/HSN "25A" is invalid/);
+  });
+
   it('round-trips the catalog export', async () => {
     await Product.create({ name: 'P', description: 'd', category: cement._id, sku: 'R-1', variants: [{ label: 'A', price: 3 }] });
     const exp = await request(app).get('/api/product-excel/catalog/export')
@@ -132,7 +170,7 @@ describe('Product Excel import/export', () => {
     let tmt; let sand;
     beforeEach(async () => {
       tmt = await Product.create({ name: 'TMT', description: 'd', category: cement._id, sku: 'TMT-1', variants: [{ label: '8mm', price: 60 }, { label: '10mm', price: 62 }] });
-      sand = await Product.create({ name: 'Sand', description: 'd', category: cement._id, sku: 'SAND-1' });
+      sand = await Product.create({ name: 'Sand', description: 'd', category: cement._id, sku: 'SAND-1', price: 45 });
       await MerchantProduct.create({ merchantId: merchant._id, productId: sand._id, price: 40, stock: 5 });
     });
 
@@ -141,7 +179,7 @@ describe('Product Excel import/export', () => {
     it('merchant updates own stock, adds new catalog products and variant stock; blank rows skipped', async () => {
       const buf = await xlsx({ Stock: [STOCK_HEADER,
         ['SAND-1', '', '', '', '', '', 25, 'No'],
-        ['TMT-1', '', '', '', '', 61, 10, 'Yes'],
+        ['TMT-1', '', '', '', '', '', '', 'Yes'],
         ['TMT-1', '', '', '', '8MM', 59, 7],
         ['TMT-1', '', '', '', '10mm', '', ''] // blank → skipped
       ] });
@@ -167,6 +205,27 @@ describe('Product Excel import/export', () => {
       ]);
     });
 
+    it('never guesses a partner cost: rejects ₹0, a new size or product without price, and stock on a sized product row', async () => {
+      const gravel = await Product.create({ name: 'Gravel', description: 'd', category: cement._id, sku: 'GRV-1', price: 900 });
+      const buf = await xlsx({ Stock: [STOCK_HEADER,
+        ['SAND-1', '', '', '', '', 0, 10],
+        ['TMT-1', '', '', '', '10mm', '', 5],
+        ['TMT-1', '', '', '', '', '', 50],
+        ['GRV-1', '', '', '', '', '', 5]
+      ] });
+      const res = await request(app).post('/api/product-excel/stock/import')
+        .set('Authorization', `Bearer ${merchantToken}`).attach('file', buf, 'stock.xlsx');
+      expect(res.status).toBe(422);
+      expect(res.body.errors.map((e) => `${e.row}:${e.message}`)).toEqual([
+        '2:Price must be more than ₹0 with at most 2 decimals (got "0")',
+        "3:TMT-1 / 10mm: Price is required for a size you don't sell yet",
+        '4:TMT-1 has sizes: set Price and Stock on its size rows, not on the product row',
+        "5:GRV-1: Price is required to add a product you don't sell yet"
+      ]);
+      expect(await MerchantProduct.countDocuments({ productId: { $in: [tmt._id, gravel._id] } })).toBe(0);
+      expect((await MerchantProduct.findOne({ productId: sand._id })).price).toBe(40);
+    });
+
     it('admin exports and imports stock for a merchant; requires merchantId', async () => {
       const missing = await request(app).get('/api/product-excel/stock/export').set('Authorization', `Bearer ${adminToken}`);
       expect(missing.status).toBe(400);
@@ -186,11 +245,21 @@ describe('Product Excel import/export', () => {
     });
 
     it('admin sets stock for a merchant via PUT /:id/stock, linking a new product', async () => {
-      const res = await request(app).put(`/api/products/${tmt._id}/stock`)
+      const rootStock = await request(app).put(`/api/products/${tmt._id}/stock`)
         .set('Authorization', `Bearer ${adminToken}`).send({ merchantId: String(merchant._id), stock: 12, price: 61 });
+      expect(rootStock.status).toBe(400);
+      const unknownSize = await request(app).put(`/api/products/${tmt._id}/stock`)
+        .set('Authorization', `Bearer ${adminToken}`).send({ merchantId: String(merchant._id), variantPricing: [{ label: '99mm', price: 1, stock: 999 }] });
+      expect(unknownSize.status).toBe(400);
+
+      const res = await request(app).put(`/api/products/${tmt._id}/stock`)
+        .set('Authorization', `Bearer ${adminToken}`).send({
+          merchantId: String(merchant._id),
+          variantPricing: [{ label: '8mm', price: 61, stock: 12 }, { label: '10mm', price: 0, stock: 0 }]
+        });
       expect(res.status).toBe(200);
       const link = await MerchantProduct.findOne({ merchantId: merchant._id, productId: tmt._id });
-      expect([link.stock, link.price]).toEqual([12, 61]);
+      expect(link.variantPricing.map((v) => [v.label, v.price, v.stock])).toEqual([['8mm', 61, 12]]);
     });
   });
 

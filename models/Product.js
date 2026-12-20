@@ -22,7 +22,9 @@ const productSchema = new mongoose.Schema({
   sku: { type: String, unique: true, index: true },
 
   // ✅ Master catalog fields
-  price: { type: Number, default: 0 }, // base/fallback price
+  // base price; products with sizes are priced per variant (root price may then be 0).
+  // An enabled product without sizes must have a price > 0 (checked in pre-validate).
+  price: { type: Number, default: 0, min: [0, 'Price cannot be negative'] },
   mrp: { type: Number, default: 0, min: 0 }, // printed MRP for strikethrough display; 0 = hidden
   unit: {
     type: String,
@@ -84,11 +86,11 @@ const productSchema = new mongoose.Schema({
   areaPricing: {
     type: [{
       areaId: { type: mongoose.Schema.Types.ObjectId, ref: 'Area', required: true },
-      price: { type: Number, min: [0, 'Area price must be 0 or more'] },
+      price: { type: Number, min: [0.01, 'Area price must be more than ₹0'] },
       variantPrices: {
         type: [{
           label: { type: String, required: true, trim: true },
-          price: { type: Number, required: true, min: [0, 'Area size price must be 0 or more'] },
+          price: { type: Number, required: true, min: [0.01, 'Area size price must be more than ₹0'] },
           _id: false
         }],
         default: undefined
@@ -99,12 +101,20 @@ const productSchema = new mongoose.Schema({
     default: []
   },
 
-  // GST rate for this product (in percentage)
+  // GST rate for this product (in percentage). 0 is a real rate (exempt/nil), never "unset".
   gstRate: {
     type: Number,
-    default: 18, // Default 18% GST
-    enum: [0, 5, 12, 18, 28], // Valid GST rates in India
+    default: 18,
+    enum: { values: [0, 5, 12, 18, 28], message: 'GST rate must be 0, 5, 12, 18 or 28 %' },
     required: true
+  },
+
+  // HSN code printed on tax invoices (4, 6 or 8 digits, e.g. cement 2523, TMT 7214, sand 2505)
+  hsnCode: {
+    type: String,
+    trim: true,
+    default: '',
+    match: [/^(\d{4}|\d{6}|\d{8})?$/, 'HSN code must be 4, 6 or 8 digits']
   },
 
   // GST type - how GST is applied to the price
@@ -118,7 +128,7 @@ const productSchema = new mongoose.Schema({
   // 📦 Variants (e.g. TMT bar sizes: 8mm, 10mm, 12mm)
   variants: [{
     label: { type: String, required: true, trim: true }, // "8mm", "10mm", "Fe500"
-    price: { type: Number, required: true, min: 0 },
+    price: { type: Number, required: true, min: [0.01, 'Size price must be more than ₹0'] },
     stock: { type: Number, default: 0, min: 0 },
     sku:   { type: String, trim: true }
   }]
@@ -134,16 +144,35 @@ productSchema.pre('validate', function (next) {
   if (this.isModified('bulkTiers') && this.bulkTiers.length > 1) {
     this.bulkTiers.sort((a, b) => a.minQty - b.minQty);
   }
-  const mode = this.bulkMode || 'flat';
   const labels = new Set((this.variants || []).map(v => v.label));
+  // Selling price must be set for an enabled product without sizes; MRP (strikethrough) can't be below it
+  if (this.enabled && labels.size === 0 && !(this.price > 0)) {
+    this.invalidate('price', 'Price must be more than ₹0 for an enabled product');
+  }
+  if (this.mrp > 0 && labels.size === 0 && this.price > this.mrp) {
+    this.invalidate('mrp', `MRP ₹${this.mrp} cannot be lower than the price ₹${this.price}`);
+  }
+  const mode = this.bulkMode || 'flat';
   if (mode === 'perSize' && labels.size === 0) {
     this.invalidate('bulkMode', 'Price per size needs a product with sizes (variants)');
   }
+  // Lowest price a tier can apply to: base (or every size) price and every area override of it
+  const prices = (labels.size
+    ? [...(this.variants || []).map(v => v.price),
+      ...(this.areaPricing || []).flatMap(ap => (ap.variantPrices || []).map(vp => vp.price))]
+    : [this.price, ...(this.areaPricing || []).map(ap => ap.price)]
+  ).filter(p => p > 0);
+  const lowestPrice = prices.length ? Math.min(...prices) : null;
+  const sizePrice = new Map((this.variants || []).map(v => [v.label, v.price]));
   for (const tier of this.bulkTiers || []) {
     if (mode === 'flat' && !(tier.discountPerUnit >= 0)) {
       this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: ₹ off per unit is required`);
+    } else if (mode === 'flat' && lowestPrice !== null && tier.discountPerUnit >= lowestPrice) {
+      this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: ₹${tier.discountPerUnit} off would make the ₹${lowestPrice} price free or negative; use less than ₹${lowestPrice}`);
     } else if (mode === 'percent' && !(tier.discountPercent >= 0)) {
       this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: % off is required`);
+    } else if (mode === 'percent' && tier.discountPercent >= 100) {
+      this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: % off must be below 100`);
     } else if (mode === 'perSize' && labels.size) {
       const seen = new Set();
       for (const vp of tier.variantPrices || []) {
@@ -151,6 +180,8 @@ productSchema.pre('validate', function (next) {
           this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: "${vp.label}" is not a size of this product`);
         } else if (seen.has(vp.label)) {
           this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: "${vp.label}" is listed twice`);
+        } else if (!(vp.price > 0) || vp.price >= sizePrice.get(vp.label)) {
+          this.invalidate('bulkTiers', `Bulk tier ${tier.minQty}+: ${vp.label} bulk price must be above ₹0 and below its normal price ₹${sizePrice.get(vp.label)}`);
         }
         seen.add(vp.label);
       }

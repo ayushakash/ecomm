@@ -14,7 +14,10 @@
     "selectAddress": "Please select a delivery address",
     "cityMismatch": "Cart contains items from {{cartCity}} but delivery address is in {{addressCity}}. Please clear your cart or select a {{cartCity}} address.",
     "undeliverable_one": "{{count}} item in your cart cannot be delivered to the selected address",
-    "undeliverable_other": "{{count}} items in your cart cannot be delivered to the selected address"
+    "undeliverable_other": "{{count}} items in your cart cannot be delivered to the selected address",
+    "priceChanged": "Prices changed since you opened checkout. Please check the new total and place the order again.",
+    "pricingNotReady": "Prices are still loading. Please wait a moment.",
+    "belowMinimum": "Minimum order value is ₹{{minimum}}."
   },
   "deliveryHours": {
     "title": "We're accepting your order, but it's currently outside delivery hours",
@@ -84,69 +87,17 @@
     "platformFee": "Platform Fee",
     "total": "Total",
     "updatingPrices": "Updating prices...",
-    "gstIncludedHint": "Prices shown are final (GST included). Check \"I need a GST Invoice\" to see the breakdown."
+    "gstIncludedHint": "Prices shown are final (GST included). Check \"I need a GST Invoice\" to see the breakdown.",
+    "priceChanged": "Price updated for {{name}}: ₹{{from}} → ₹{{to}}",
+    "appFirstOrder": "App first-order discount"
   },
   "gst": {
     "needInvoice": "I need a GST Invoice",
     "needInvoiceHint": "Check this to see a detailed GST breakdown and generate a sample invoice.",
-    "previewSample": "Preview Sample Invoice"
-  },
-  "sample": {
-    "title": "TAX INVOICE",
-    "subtitle": "Sample Invoice - For Preview Only",
-    "from": "From",
-    "companyName": "Your Company Name",
-    "customerName": "Customer Name",
-    "addressLine1": "Address Line 1",
-    "area": "Area",
-    "city": "City",
-    "invoiceNumber": "Invoice Number",
-    "rate": "Rate",
-    "amount": "Amount",
-    "base": "Base",
-    "gstAmount": "GST Amount",
-    "totalAmount": "Total Amount",
-    "noteLabel": "Note",
-    "note": "This is a sample invoice for preview purposes only. The actual invoice will be generated after order confirmation and will include additional details like invoice number, authorized signature, and official seal."
-  },
-  "invoice": {
-    "title": "GST Tax Invoice",
-    "close": "Close",
-    "tagline": "E-Commerce Platform for Building Materials",
-    "addressLabel": "Address",
-    "emailLabel": "Email",
-    "phoneLabel": "Phone",
-    "taxInvoice": "TAX INVOICE",
-    "details": "Invoice Details",
-    "number": "Invoice No",
-    "date": "Invoice Date",
-    "paymentMethod": "Payment Method",
-    "paymentStatus": "Payment Status",
-    "payOnDelivery": "PAY ON DELIVERY",
-    "billTo": "Bill To",
-    "landmark": "Landmark",
-    "table": {
-      "sno": "S.No",
-      "description": "Item Description",
-      "qty": "Qty",
-      "unit": "Unit",
-      "rate": "Rate (₹)",
-      "amount": "Amount (₹)"
-    },
-    "taxableAmount": "Taxable Amount (Base)",
-    "subtotalIncGst": "Subtotal (Inc. GST)",
-    "deliveryCharges": "Delivery Charges",
-    "platformFee": "Platform Fee",
-    "appFirstOrder": "App First-Order Discount",
-    "grandTotal": "Grand Total",
-    "amountInWords": "Total Amount (In Words)",
-    "terms": "Terms & Conditions",
-    "customerSignature": "Customer Signature",
-    "forCompany": "For CharDeevaari",
-    "authorizedSignatory": "Authorized Signatory",
-    "footer": "This is a computer-generated invoice. For any queries, please contact our support team.",
-    "generatedOn": "Generated on",
-    "download": "Download / Print Invoice"
+    "previewSample": "Preview Sample Invoice",
+    "buyerGstin": "Your GSTIN (optional, for business purchases)",
+    "buyerGstinHint": "15-character GSTIN printed on your tax invoice",
+    "invalidGstin": "Enter a valid 15-character GSTIN or leave it blank"
   },
   "address": {
     "addTitle": "Add New Address",

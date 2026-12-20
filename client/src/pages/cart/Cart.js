@@ -4,7 +4,7 @@ import { TrashIcon, PlusIcon, MinusIcon, ArrowRightIcon, ShieldCheckIcon, Exclam
 import { ShoppingCartIcon } from '@heroicons/react/24/solid';
 import { useCart } from '../../contexts/CartContext';
 import { useQuery } from '@tanstack/react-query';
-import { orderAPI, settingsAPI, productAPI } from '../../services/api';
+import { orderAPI, settingsAPI } from '../../services/api';
 import { useLocation } from '../../contexts/LocationContext';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../../contexts/AuthContext';
@@ -14,6 +14,8 @@ import analytics from '../../services/analytics';
 import { IMAGE_SIZES, productImageProps } from '../../utils/productImage';
 import { bulkUnitPrice, getBulkTier, groupQuantities, lineTotal, nextTier } from '../../utils/bulkPricing';
 import { formatINR } from '../../utils/rates';
+import { formatRupees } from '../../utils/invoice';
+import { formatAmount, freeDeliveryShortfall, goodsTotal, serverLine, showGstIncludedNote, showGstLines } from '../../utils/pricingUtils';
 
 /**
  * Boxed, typeable quantity between − and +. Keeps the typed text locally so the
@@ -45,8 +47,9 @@ const CartQtyInput = ({ quantity, onCommit, label }) => {
 
 const Cart = () => {
   const { t } = useTranslation('cart');
-  const { cart, removeFromCart, updateQuantity, clearCart, syncCartPrices } = useCart();
-  const { areaId } = useLocation();
+  const { cart, removeFromCart, updateQuantity, clearCart, applyServerPrices } = useCart();
+  // Same area rule as checkout: a selected delivery address decides the area (server-side via addressId)
+  const { areaId, selectedAddress } = useLocation();
   // Bulk tiers count all sizes of a product together
   const groupQty = groupQuantities(cart);
   const { user } = useAuth();
@@ -54,14 +57,6 @@ const Cart = () => {
   const isLoggedIn = !!user;
   const { getCartWhatsAppLink, callNumber } = useBulkWhatsApp();
 
-  // Sync cart prices when component mounts and user is logged in
-  useEffect(() => {
-    // Guests only re-sync once an area is known (area prices differ from cart).
-    if ((isLoggedIn || areaId) && cart.length > 0) {
-      syncCartPrices(productAPI);
-    }
-  }, [isLoggedIn, areaId]); // Re-sync on login or when the delivery area changes
-  
   // Prepare items for cart totals calculation (send product IDs + variant label)
   const cartItems = useMemo(() =>
     cart.map(item => ({
@@ -73,11 +68,28 @@ const Cart = () => {
 
   // Get dynamic pricing from backend (guests included — same settings-driven
   // GST/delivery as logged-in users; endpoint is guest-accessible)
+  // Always fresh: admin price edits and area changes must show up here, not a cached price
+  const pricingAddressId = isLoggedIn ? selectedAddress?._id || null : null;
   const { data: pricingData, isLoading: pricingLoading } = useQuery({
-    queryKey: ['cart-pricing', cartItems, areaId],
-    queryFn: () => orderAPI.calculateCartTotals(cartItems, null, null, areaId),
-    enabled: cart.length > 0
+    queryKey: ['cart-pricing', cartItems, pricingAddressId, areaId],
+    queryFn: () => orderAPI.calculateCartTotals(cartItems, null, pricingAddressId, areaId),
+    enabled: cart.length > 0,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true
   });
+
+  // The server's prices become the cart's; tell the customer when one moved
+  useEffect(() => {
+    if (!pricingData) return;
+    applyServerPrices(pricingData).forEach((c) => {
+      toast(t('item.priceChanged', {
+        name: c.variantLabel ? `${c.name} (${c.variantLabel})` : c.name,
+        from: formatAmount(c.from),
+        to: formatAmount(c.to)
+      }), { icon: '⚠️', duration: 6000 });
+    });
+  }, [pricingData]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Minimum order value — public endpoint so guests see the gate BEFORE login
   const { data: settings } = useQuery({
@@ -85,7 +97,7 @@ const Cart = () => {
     queryFn: () => settingsAPI.getPublic(),
   });
 
-  const total = cart.reduce((sum, item) => sum + lineTotal(item), 0);
+  const total = cart.reduce((sum, item) => sum + lineTotal(item, groupQty.get(item._id)), 0);
 
   // While backend pricing loads, show subtotal only — never guess GST/delivery
   // client-side (a hardcoded fallback used to add +18% GST for guests).
@@ -93,14 +105,18 @@ const Cart = () => {
     subtotal: total,
     tax: 0,
     deliveryCharges: 0,
+    platformFee: 0,
     totalAmount: total
   };
 
-  const minimumOrderValue = settings?.minimumOrderValue ?? 0;
-  const isMinimumOrderMet = finalPricing.subtotal >= minimumOrderValue;
+  // Same rule as the server: the goods total (GST included when charged) must reach the minimum
+  const minimumOrderValue = pricingData?.minimumOrderValue ?? settings?.minimumOrderValue ?? 0;
+  const goods = pricingData ? goodsTotal(pricingData) : total;
+  const isMinimumOrderMet = pricingData ? !pricingData.belowMinimumOrder : goods >= minimumOrderValue;
+  const freeDeliveryFor = freeDeliveryShortfall(pricingData);
 
   const handleCheckout = () => {
-    analytics.trackEvent('cart_checkout_click', { logged_in: isLoggedIn, value: finalPricing.subtotal, min_order_met: isMinimumOrderMet });
+    analytics.trackEvent('cart_checkout_click', { logged_in: isLoggedIn, value: finalPricing.totalAmount, min_order_met: isMinimumOrderMet });
     if (!isLoggedIn) {
       localStorage.setItem('postLoginRedirect', '/checkout');
       navigate('/login');
@@ -150,8 +166,12 @@ const Cart = () => {
             <div className="bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden">
               {cart.map((item, index) => {
                 const group = groupQty.get(item._id);
-                const unitNow = bulkUnitPrice(item, item.price, group, item.variantLabel);
-                const tier = unitNow < item.price ? getBulkTier(item, group) : null;
+                // Server line when priced; client estimate while loading
+                const line = serverLine(pricingData, item);
+                const listUnit = line ? line.unitPrice + (line.bulkDiscountPerUnit || 0) : item.price;
+                const unitNow = line ? line.unitPrice : bulkUnitPrice(item, item.price, group, item.variantLabel);
+                const shownLineTotal = line ? line.totalPrice : lineTotal(item, group);
+                const tier = unitNow < listUnit ? getBulkTier(item, group) : null;
                 const upcoming = nextTier(item, group, item.price, item.variantLabel);
                 return (
                 <div key={item.cartKey} className={`p-3 sm:p-5 ${index !== cart.length - 1 ? 'border-b border-gray-100' : ''}`}>
@@ -177,14 +197,14 @@ const Cart = () => {
                             </span>
                           )}
                           <p className="text-xs text-gray-500 mt-0.5">
-                            {unitNow < item.price && (
-                              <span className="line-through mr-1">₹{item.price.toLocaleString()}</span>
+                            {unitNow < listUnit && (
+                              <span className="line-through mr-1">{formatINR(listUnit)}</span>
                             )}
-                            <span className={unitNow < item.price ? 'font-bold text-green-700' : ''}>₹{unitNow.toLocaleString()}</span> / {item.unit}
+                            <span className={unitNow < listUnit ? 'font-bold text-green-700' : ''}>{formatINR(unitNow)}</span> / {item.unit}
                           </p>
                           {tier && (
                             <span className="inline-block mt-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[11px] font-bold rounded-full">
-                              {t('item.bulkApplied', { qty: tier.minQty, off: (item.price - unitNow).toLocaleString('en-IN'), unit: item.unit })}
+                              {t('item.bulkApplied', { qty: tier.minQty, off: formatAmount(listUnit - unitNow), unit: item.unit })}
                             </span>
                           )}
                         </div>
@@ -225,7 +245,7 @@ const Cart = () => {
                           <p className="mt-0.5 text-[10px] text-gray-400">✎ {t('item.typeHint')}</p>
                         </div>
                         <span className="text-base font-bold text-primary-700">
-                          ₹{lineTotal(item, group).toLocaleString()}
+                          {formatRupees(shownLineTotal)}
                         </span>
                       </div>
 
@@ -270,56 +290,59 @@ const Cart = () => {
               <div className="space-y-4 mb-6">
                 <div className="flex justify-between items-center">
                   <span className="text-gray-600">{t('summary.subtotal', { count: cart.length })}</span>
-                  <span className="font-semibold">₹{finalPricing.subtotal.toLocaleString()}</span>
+                  <span className="font-semibold">{formatRupees(finalPricing.subtotal)}</span>
                 </div>
-                
-                {/* Show GST breakdown conditionally based on display mode */}
-                {(pricingData?.breakdown?.gstDisplayMode !== 'no-display') && finalPricing.tax > 0 && (
+
+                {/* GST lines only when GST is charged and the display mode shows it */}
+                {showGstLines(pricingData) && (
                   <>
-                    {finalPricing.subtotalBeforeGST && (
-                      <div className="flex justify-between items-center text-sm">
-                        <span className="text-gray-500">└─ {t('summary.baseAmount')}</span>
-                        <span className="text-gray-500">₹{Math.round(finalPricing.subtotalBeforeGST).toLocaleString()}</span>
-                      </div>
-                    )}
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-gray-500">└─ {t('summary.baseAmount')}</span>
+                      <span className="text-gray-500">{formatRupees(finalPricing.subtotalBeforeGST)}</span>
+                    </div>
                     <div className="flex justify-between items-center">
                       <span className="text-gray-600">GST</span>
-                      <span className="font-semibold">₹{Math.round(finalPricing.tax).toLocaleString()}</span>
+                      <span className="font-semibold">{formatRupees(finalPricing.tax)}</span>
                     </div>
                   </>
                 )}
 
-                {/* Info when no-display mode is active */}
-                {pricingData?.breakdown?.gstDisplayMode === 'no-display' && (
+                {/* Info when GST is inside the prices and its lines are hidden */}
+                {showGstIncludedNote(pricingData) && (
                   <div className="flex items-start gap-1.5 text-xs text-gray-500 bg-gray-50 p-2 rounded-lg">
                     <InformationCircleIcon className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
                     {t('summary.gstIncluded')}
                   </div>
                 )}
-                
+
                 <div className="flex justify-between items-center">
                   <span className="text-gray-600 flex items-center">
                     {t('summary.delivery')}
-                    {pricingData?.breakdown?.deliveryConfig?.type === 'threshold' && 
-                     finalPricing.subtotal >= pricingData.breakdown.deliveryConfig.freeDeliveryThreshold && (
+                    {pricingData && pricingData.deliveryCharges === 0 && (
                       <span className="ml-2 text-green-600 text-sm font-medium bg-green-50 px-2 py-1 rounded-full">
                         {t('summary.free')}
                       </span>
                     )}
                   </span>
-                  <span className="font-semibold">
-                    {pricingData?.breakdown?.deliveryConfig?.type === 'threshold' && 
-                     finalPricing.subtotal >= pricingData.breakdown.deliveryConfig.freeDeliveryThreshold
-                      ? '₹0'
-                      : `₹${Math.round(finalPricing.deliveryCharges).toLocaleString()}`
-                    }
-                  </span>
+                  <span className="font-semibold">{formatRupees(finalPricing.deliveryCharges)}</span>
                 </div>
-                
-                {finalPricing.platformFee && finalPricing.platformFee > 0 && (
+                {freeDeliveryFor > 0 && (
+                  <div className="text-xs text-primary-700 bg-primary-50 rounded-lg px-3 py-2">
+                    {t('summary.addForFreeDelivery', { amount: formatAmount(freeDeliveryFor) })}
+                  </div>
+                )}
+
+                {finalPricing.platformFee > 0 && (
                   <div className="flex justify-between items-center">
                     <span className="text-gray-600">{t('summary.platformFee')}</span>
-                    <span className="font-semibold">₹{Math.round(finalPricing.platformFee).toLocaleString()}</span>
+                    <span className="font-semibold">{formatRupees(finalPricing.platformFee)}</span>
+                  </div>
+                )}
+
+                {pricingData?.appFirstOrderDiscount > 0 && (
+                  <div className="flex justify-between items-center text-green-700">
+                    <span>{t('summary.appFirstOrder')}</span>
+                    <span className="font-semibold">−{formatRupees(pricingData.appFirstOrderDiscount)}</span>
                   </div>
                 )}
               </div>
@@ -329,7 +352,7 @@ const Cart = () => {
                   <span className="text-xl font-semibold text-gray-900">{t('summary.total')}</span>
                   <div className="text-right">
                     <span className="text-2xl font-bold text-gray-900">
-                      ₹{Math.round(finalPricing.totalAmount).toLocaleString()}
+                      {formatRupees(finalPricing.totalAmount)}
                     </span>
                     {pricingLoading && (
                       <div className="text-xs text-primary-600 mt-1 animate-pulse">{t('summary.updatingPrices')}</div>
@@ -357,7 +380,7 @@ const Cart = () => {
                     <div>
                       <h4 className="text-sm font-semibold text-amber-800">{t('minimumOrder.title')}</h4>
                       <p className="text-sm text-amber-700 mt-1">
-                        {t('minimumOrder.message', { remaining: (minimumOrderValue - finalPricing.subtotal).toLocaleString(), minimum: minimumOrderValue.toLocaleString() })}
+                        {t('minimumOrder.message', { remaining: formatAmount(minimumOrderValue - goods), minimum: formatAmount(minimumOrderValue) })}
                       </p>
                     </div>
                   </div>
@@ -375,7 +398,7 @@ const Cart = () => {
                   }`}
                 >
                   {!isMinimumOrderMet ? (
-                    t('actions.minimumOrder', { minimum: minimumOrderValue.toLocaleString() })
+                    t('actions.minimumOrder', { minimum: formatAmount(minimumOrderValue) })
                   ) : !isLoggedIn ? (
                     <><LockClosedIcon className="h-4 w-4" /> {t('actions.loginToCheckout')}</>
                   ) : (

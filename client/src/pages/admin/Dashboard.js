@@ -1,27 +1,26 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { 
-  UsersIcon, 
-  BuildingStorefrontIcon, 
-  CubeIcon, 
+import {
+  UsersIcon,
   ShoppingCartIcon,
   CurrencyRupeeIcon,
-  ChartBarIcon,
-  TrophyIcon
+  ChartBarIcon
 } from '@heroicons/react/24/outline';
 import { orderAPI } from '../../services/api';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  Legend,
-  CartesianGrid,
-  LineChart,
-  Line,
-} from 'recharts';
+import { rupees } from '../../utils/finance';
+
+const STATUS_LABELS = {
+  pending: 'Pending',
+  approved: 'Approved',
+  assigned: 'Assigned',
+  processing: 'Processing',
+  shipped: 'Shipped',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled'
+};
+
+/** "+12% vs yesterday" from the server's computed change; nothing when there is no base to compare. */
+const changeLabel = (pct, versus) => (pct == null ? null : `${pct > 0 ? '+' : ''}${pct}% vs ${versus}`);
 
 const AdminDashboard = () => {
   const { data: dashboard } = useQuery({
@@ -34,42 +33,46 @@ const AdminDashboard = () => {
     cacheTime: 10 * 60 * 1000 // 10 minutes
   });
 
+  const summary = dashboard?.summary || {};
+  const earnings = dashboard?.earnings || {};
+  const changes = dashboard?.changes || {};
+
   // Critical quick-view metrics for dashboard
   const criticalStats = [
     {
       name: "Today's Orders",
-      value: dashboard?.summary?.todaysOrders || 0,
+      value: summary.todaysOrders || 0,
       icon: ShoppingCartIcon,
       color: 'bg-blue-500',
-      subtitle: `vs ${dashboard?.summary?.weeklyOrders - dashboard?.summary?.todaysOrders || 0} yesterday`,
-      change: '+12%',
+      subtitle: `${summary.yesterdaysOrders || 0} yesterday (India time, excl. cancelled)`,
+      change: changeLabel(changes.todaysOrders, 'yesterday'),
       isToday: true
     },
     {
-      name: "Today's Revenue", 
-      value: `₹${(dashboard?.summary?.todaysRevenue || 0).toLocaleString()}`,
+      name: "Today's Delivered GMV",
+      value: rupees(earnings.today?.codCollected),
       icon: CurrencyRupeeIcon,
       color: 'bg-green-500',
-      subtitle: `₹${dashboard?.insights?.averageOrderValue || 0} avg order`,
-      change: '+8%',
+      subtitle: `Net earnings ${rupees(earnings.today?.netEarnings)} · AOV ${rupees(dashboard?.insights?.averageOrderValue)}`,
+      change: changeLabel(changes.todaysGmv, 'yesterday'),
       isToday: true
     },
     {
       name: '🚨 Unassigned Items',
-      value: dashboard?.summary?.unassignedItems || 0,
-      icon: ChartBarIcon, 
+      value: summary.unassignedItems || 0,
+      icon: ChartBarIcon,
       color: 'bg-red-500',
-      subtitle: 'Require immediate attention',
-      urgent: true,
+      subtitle: 'Lines with no partner yet',
+      urgent: summary.unassignedItems > 0,
       actionable: true
     },
     {
       name: '⏳ Pending Approvals',
-      value: (dashboard?.summary?.pendingMerchants || 0) + (dashboard?.summary?.pendingUsers || 0),
+      value: summary.pendingMerchants || 0,
       icon: UsersIcon,
-      color: 'bg-orange-500', 
-      subtitle: 'Users & merchants awaiting approval',
-      urgent: true,
+      color: 'bg-orange-500',
+      subtitle: 'Partners awaiting approval',
+      urgent: summary.pendingMerchants > 0,
       actionable: true
     }
   ];
@@ -77,21 +80,24 @@ const AdminDashboard = () => {
   // Quick platform overview (non-urgent)
   const overviewStats = [
     {
-      name: 'Active Merchants',
-      value: dashboard?.summary?.activeMerchants || 0,
-      subtitle: `${dashboard?.insights?.merchantUtilization || 0}% utilization`,
+      name: 'Approved Partners',
+      value: summary.approvedMerchants || 0,
+      subtitle: `${summary.activeThisWeek || 0} got orders in 7 days · ${dashboard?.insights?.merchantUtilization || 0}% utilisation · ${summary.totalMerchants || 0} registered`,
       color: 'bg-indigo-100 text-indigo-800'
     },
     {
-      name: 'Total Products', 
-      value: dashboard?.summary?.totalProducts || 0,
+      name: 'Total Products',
+      value: summary.totalProducts || 0,
       subtitle: 'In catalog',
       color: 'bg-purple-100 text-purple-800'
     },
     {
-      name: 'This Week\'s Revenue',
-      value: `₹${(dashboard?.summary?.weeklyRevenue || 0).toLocaleString()}`,
-      subtitle: 'Last 7 days performance',
+      name: 'Last 7 Days Delivered GMV',
+      value: rupees(earnings.week?.codCollected),
+      subtitle: [
+        `Net earnings ${rupees(earnings.week?.netEarnings)}`,
+        changeLabel(changes.weeklyGmv, 'previous 7 days')
+      ].filter(Boolean).join(' · '),
       color: 'bg-green-100 text-green-800'
     }
   ];
@@ -100,38 +106,34 @@ const AdminDashboard = () => {
   const actionItems = [
     {
       title: "Unassigned Orders",
-      count: dashboard?.summary?.unassignedItems || 0,
-      description: "Items awaiting merchant assignment",
+      count: summary.unassignedOrders || 0,
+      description: `Orders with items awaiting a partner (${summary.unassignedItems || 0} items)`,
       action: "Assign Now",
       link: "/admin/orders",
-      urgent: dashboard?.summary?.unassignedItems > 0,
+      urgent: summary.unassignedOrders > 0,
       color: "border-red-200 bg-red-50"
     },
     {
-      title: "Pending Merchant Approvals", 
-      count: dashboard?.summary?.pendingMerchants || 0,
+      title: "Pending Merchant Approvals",
+      count: summary.pendingMerchants || 0,
       description: "New merchants awaiting approval",
       action: "Review Applications",
       link: "/admin/merchants",
-      urgent: dashboard?.summary?.pendingMerchants > 0,
+      urgent: summary.pendingMerchants > 0,
       color: "border-orange-200 bg-orange-50"
     },
     {
       title: "Low Stock Alerts",
-      count: dashboard?.summary?.lowStockItems || 0,
-      description: "Products running low on inventory", 
+      count: summary.lowStockItems || 0,
+      description: `Partner listings (each size counted) with under ${summary.lowStockThreshold || 10} in stock`,
       action: "View Products",
       link: "/admin/products",
       color: "border-yellow-200 bg-yellow-50"
     }
   ];
 
-  // Format monthly revenue data for charts
-  const monthlyData = dashboard?.monthlyRevenue?.map(item => ({
-    month: `${item._id.year}-${String(item._id.month).padStart(2, '0')}`,
-    revenue: item.revenue,
-    orders: item.orders
-  })) || [];
+  const statusCounts = dashboard?.statusCounts || {};
+  const zones = dashboard?.thisMonthByArea?.byZone || [];
 
   return (
     <div className="min-h-screen bg-gray-50 py-8">
@@ -167,7 +169,9 @@ const AdminDashboard = () => {
               </div>
               <div className="text-right">
                 {stat.change && (
-                  <div className="text-xs bg-green-100 text-green-800 px-2 py-1 rounded mb-1">
+                  <div className={`text-xs px-2 py-1 rounded mb-1 ${
+                    stat.change.startsWith('-') ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'
+                  }`}>
                     {stat.change}
                   </div>
                 )}
@@ -219,6 +223,60 @@ const AdminDashboard = () => {
         </div>
       </div>
 
+      {/* Orders by status (all orders) */}
+      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+        <h2 className="text-lg font-semibold text-gray-900 mb-4">Orders by Status</h2>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+          {Object.entries(STATUS_LABELS).map(([status, label]) => (
+            <div key={status} className="text-center p-3 rounded-lg bg-gray-50">
+              <div className="text-2xl font-bold text-gray-900">{statusCounts[status] || 0}</div>
+              <div className="text-xs text-gray-600">{label}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* This month by zone */}
+      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+        <div className="flex justify-between items-center mb-4">
+          <h2 className="text-lg font-semibold text-gray-900">This Month by Zone (delivered)</h2>
+          <button
+            onClick={() => window.location.href = '/admin/earnings'}
+            className="text-blue-600 hover:text-blue-800 font-medium text-sm"
+          >
+            Earnings by area →
+          </button>
+        </div>
+        {zones.length === 0 ? (
+          <p className="text-gray-500 text-sm">No delivered orders this month yet</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-xs text-gray-500 uppercase">
+                  <th className="text-left py-2">Zone</th>
+                  <th className="text-right py-2">Orders</th>
+                  <th className="text-right py-2">GMV</th>
+                  <th className="text-right py-2">Commission</th>
+                  <th className="text-right py-2">Net earnings</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {zones.map((z) => (
+                  <tr key={z.zone}>
+                    <td className="py-2 font-medium text-gray-900">{z.zone}</td>
+                    <td className="py-2 text-right">{z.orders}</td>
+                    <td className="py-2 text-right">{rupees(z.codCollected)}</td>
+                    <td className="py-2 text-right">{rupees(z.commission)}</td>
+                    <td className="py-2 text-right font-semibold">{rupees(z.netEarnings)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       {/* Quick Platform Health Overview */}
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
         <h2 className="text-lg font-semibold text-gray-900 mb-6">Platform Health</h2>
@@ -254,7 +312,7 @@ const AdminDashboard = () => {
                 <p className="text-sm text-gray-600">{order.customerName}</p>
               </div>
               <div className="text-right">
-                <p className="font-bold text-gray-900">₹{order.totalAmount?.toLocaleString()}</p>
+                <p className="font-bold text-gray-900">{rupees(order.totalAmount)}</p>
                 <span className={`text-xs px-2 py-1 rounded-full ${
                   order.orderStatus === 'pending' ? 'bg-yellow-100 text-yellow-800' :
                   order.orderStatus === 'processing' ? 'bg-blue-100 text-blue-800' :

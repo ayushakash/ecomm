@@ -9,6 +9,7 @@ import {
   MapPinIcon,
   EyeIcon
 } from '@heroicons/react/24/outline';
+import { formatRupees } from '../../utils/money';
 
 const MerchantOrderCard = ({
   order,
@@ -101,12 +102,12 @@ const MerchantOrderCard = ({
             <div className="flex-1">
               {order.merchantPayout ? (
                 <>
-                  <p className="font-semibold text-green-600 text-lg">₹{order.merchantPayout.codCollectionAmount?.toLocaleString()}</p>
+                  <p className="font-semibold text-green-600 text-lg">{formatRupees(order.merchantPayout.codCollectionAmount)}</p>
                   <p className="text-xs text-gray-500">COD to Collect from Customer</p>
                 </>
               ) : (
                 <>
-                  <p className="font-medium text-gray-900">₹{merchantItemsTotal?.toLocaleString()}</p>
+                  <p className="font-medium text-gray-900">{formatRupees(merchantItemsTotal)}</p>
                   <p className="text-sm text-gray-500">Your Items Total</p>
                 </>
               )}
@@ -120,32 +121,32 @@ const MerchantOrderCard = ({
               <div className="space-y-1 text-xs">
                 <div className="flex justify-between">
                   <span className="text-gray-600">Items Subtotal:</span>
-                  <span className="font-medium text-gray-900">₹{order.merchantPayout.itemizedBill.subtotal?.toLocaleString()}</span>
+                  <span className="font-medium text-gray-900">{formatRupees(order.merchantPayout.itemizedBill.subtotal)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-600">Delivery Charge ({order.merchantPayout.merchantSharePercent}%):</span>
-                  <span className="font-medium text-gray-900">₹{order.merchantPayout.itemizedBill.deliveryCharge?.toLocaleString()}</span>
+                  <span className="font-medium text-gray-900">{formatRupees(order.merchantPayout.itemizedBill.deliveryCharge)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-600">Platform Fee ({order.merchantPayout.merchantSharePercent}%):</span>
-                  <span className="font-medium text-gray-900">₹{order.merchantPayout.itemizedBill.platformFee?.toLocaleString()}</span>
+                  <span className="font-medium text-gray-900">{formatRupees(order.merchantPayout.itemizedBill.platformFee)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-600">Tax (GST):</span>
-                  <span className="font-medium text-gray-900">₹{order.merchantPayout.itemizedBill.tax?.toLocaleString()}</span>
+                  <span className="font-medium text-gray-900">{formatRupees(order.merchantPayout.itemizedBill.tax)}</span>
                 </div>
                 <div className="border-t border-blue-300 pt-1 mt-1 flex justify-between font-semibold">
                   <span className="text-blue-900">Total to Collect:</span>
-                  <span className="text-green-600">₹{order.merchantPayout.itemizedBill.totalAmount?.toLocaleString()}</span>
+                  <span className="text-green-600">{formatRupees(order.merchantPayout.itemizedBill.totalAmount)}</span>
                 </div>
                 <div className="mt-2 pt-2 border-t border-blue-300">
                   <div className="flex justify-between text-orange-700">
                     <span>You Owe Platform:</span>
-                    <span className="font-semibold">₹{order.merchantPayout.amountOwePlatform?.toLocaleString()}</span>
+                    <span className="font-semibold">{formatRupees(order.merchantPayout.amountOwePlatform)}</span>
                   </div>
                   <div className="flex justify-between text-green-700 font-semibold">
                     <span>Your Final Payout:</span>
-                    <span>₹{order.merchantPayout.netPayout?.toLocaleString()}</span>
+                    <span>{formatRupees(order.merchantPayout.netPayout)}</span>
                   </div>
                 </div>
               </div>

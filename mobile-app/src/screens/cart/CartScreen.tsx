@@ -42,11 +42,11 @@ export default function CartScreen({ navigation }: MainTabScreenProps<'CartTab'>
   );
 
   const localTotal = cart.reduce((sum, item) => sum + lineTotal(item, cart), 0);
-  // While server pricing loads, show the subtotal only — never guess GST/delivery client-side.
-  const subtotal = totals?.subtotal ?? localTotal;
   const totalAmount = totals?.totalAmount ?? localTotal;
-  const minimumOrderValue = settings?.minimumOrderValue ?? 0;
-  const isMinimumOrderMet = subtotal >= minimumOrderValue;
+  // Server rule (also enforced on POST /orders): goods value incl. GST vs AppSettings.minimumOrderValue
+  const minimumOrderValue = totals?.minimumOrderValue ?? settings?.minimumOrderValue ?? 0;
+  const goodsTotal = totals ? (totals.gstBreakdown?.mode === 'exclusive' ? totals.subtotal + totals.tax : totals.subtotal) : localTotal;
+  const isMinimumOrderMet = totals ? !totals.belowMinimumOrder : goodsTotal >= minimumOrderValue;
   const whatsAppLink = getCartWhatsAppLink(cart, totalAmount);
 
   const handleCheckout = () => {
@@ -177,7 +177,7 @@ export default function CartScreen({ navigation }: MainTabScreenProps<'CartTab'>
               <Text variant="label" weight="semibold">{t('minimumNotice.title')}</Text>
               <Text variant="caption" color="textSecondary">
                 {t('minimumNotice.message', {
-                  remaining: formatPrice(minimumOrderValue - subtotal),
+                  remaining: formatPrice(Math.max(0, minimumOrderValue - goodsTotal)),
                   minimum: formatPrice(minimumOrderValue),
                 })}
               </Text>

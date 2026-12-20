@@ -11,7 +11,9 @@
     "cityMismatchTitle": "शहर अलग है",
     "cityMismatchMessage": "कार्ट में {{cartCity}} के आइटम हैं, लेकिन डिलीवरी का पता {{addressCity}} में है। कार्ट खाली करें या {{cartCity}} का पता चुनें।",
     "undeliverable_one": "आपके कार्ट का {{count}} आइटम चुने हुए पते पर डिलीवर नहीं हो सकता",
-    "undeliverable_other": "आपके कार्ट के {{count}} आइटम चुने हुए पते पर डिलीवर नहीं हो सकते"
+    "undeliverable_other": "आपके कार्ट के {{count}} आइटम चुने हुए पते पर डिलीवर नहीं हो सकते",
+    "gstinInvalid": "सही 15 अक्षर का GSTIN डालें या खाली छोड़ दें",
+    "priceChanged": "दाम बदल गए हैं। नया कुल देखकर फिर से ऑर्डर करें।"
   },
   "clearCart": {
     "title": "कार्ट खाली करें?",
@@ -65,8 +67,10 @@
   "bill": {
     "title": "बिल की जानकारी",
     "gstToggle": "मुझे GST बिल चाहिए",
-    "gstToggleHint": "GST का पूरा हिसाब और सैंपल बिल देखें।",
-    "previewInvoice": "सैंपल बिल देखें"
+    "gstToggleHint": "अपने व्यापार के नाम पर GST टैक्स बिल पाएँ।",
+    "previewInvoice": "सैंपल बिल देखें",
+    "gstinLabel": "आपका GSTIN (वैकल्पिक, व्यापार की खरीद के लिए)",
+    "gstinPlaceholder": "15 अक्षर का GSTIN, जैसे 20ABCDE1234F1Z5"
   },
   "instructions": {
     "label": "डिलीवरी के लिए निर्देश (ज़रूरी नहीं)",
@@ -93,32 +97,6 @@
     "otpPlaceholder": "OTP डालें",
     "changeNumber": "नंबर बदलें",
     "resendOtp": "OTP फिर से भेजें"
-  },
-  "invoice": {
-    "title": "टैक्स बिल",
-    "subtitle": "सैंपल बिल — सिर्फ देखने के लिए",
-    "close": "बंद करें",
-    "from": "किससे",
-    "sellerNote": "विक्रेता की जानकारी फाइनल बिल पर आएगी",
-    "billTo": "किसके नाम",
-    "placeholderName": "ग्राहक का नाम",
-    "placeholderAddress": "पता लाइन 1",
-    "placeholderArea": "इलाका",
-    "placeholderCity": "शहर",
-    "phone": "फ़ोन: {{phone}}",
-    "na": "उपलब्ध नहीं",
-    "number": "बिल नं.",
-    "date": "तारीख",
-    "payment": "भुगतान",
-    "cod": "डिलीवरी पर भुगतान",
-    "itemLine": "{{quantity}} {{unit}} × {{price}} (बेस {{base}}) · GST {{rate}}% {{gst}}",
-    "taxable": "टैक्स वाली रकम (बेस)",
-    "gstAmount": "GST रकम",
-    "subtotalIncGst": "सब-टोटल (GST सहित)",
-    "deliveryCharges": "डिलीवरी चार्ज",
-    "platformFee": "प्लेटफ़ॉर्म फीस",
-    "totalAmount": "कुल रकम",
-    "note": "नोट: यह सिर्फ देखने के लिए सैंपल बिल है। असली बिल ऑर्डर कन्फर्म होने के बाद बनेगा, जिसमें बिल नंबर, अधिकृत हस्ताक्षर और मुहर जैसी बाकी जानकारी होगी।"
   },
   "success": {
     "title": "ऑर्डर हो गया!",

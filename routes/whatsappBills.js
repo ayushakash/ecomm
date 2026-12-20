@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const BillMessage = require('../models/BillMessage');
 const WhatsAppOptOut = require('../models/WhatsAppOptOut');
 const AppSettings = require('../models/AppSettings');
-const { parseBillReport, normalizePhone, billKey, dateLabel } = require('../utils/billReport');
+const { parseBillReport, normalizePhone, billKey, dateLabel, hasValidAmount } = require('../utils/billReport');
 const WhatsAppBillService = require('../services/WhatsAppBillService');
 const { verifyToken, requireAdmin } = require('../middleware/auth');
 
@@ -55,7 +55,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const rows = bills.map((b) => {
       const prev = byKey.get(b.key);
       let status = 'new';
-      if (!b.phone) status = 'no_phone';
+      if (!hasValidAmount(b)) status = 'bad_amount';
+      else if (!b.phone) status = 'no_phone';
       else if (optedOut.has(b.phone)) status = 'opted_out';
       else if (prev?.status === 'sent') status = 'sent';
       else if (prev?.status === 'sending' && !isStale(prev)) status = 'sending';
@@ -75,8 +76,11 @@ router.post('/preview', upload.single('file'), async (req, res) => {
         alreadySent: count('sent') + count('sending'),
         noPhone: count('no_phone'),
         optedOut: count('opted_out'),
+        badAmount: count('bad_amount'),
+        badDate: parsed.rejected.length,
       },
       rows,
+      rejected: parsed.rejected,
     });
   } catch (err) {
     console.error('WhatsApp bills preview error:', err);
@@ -159,7 +163,7 @@ router.post('/send', async (req, res) => {
       const billDate = typeof raw.billDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.billDate) ? raw.billDate : null;
       const billNo = String(raw.billNo ?? '').trim();
       const total = Number(raw.total);
-      if (!phone || !billDate || !billNo || !Number.isFinite(total)) {
+      if (!phone || !billDate || !billNo || !Number.isFinite(total) || total <= 0) {
         skipped.push({ billNo, reason: 'invalid' });
         continue;
       }

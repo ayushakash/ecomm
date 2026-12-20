@@ -1,251 +1,232 @@
-import React from 'react';
-import { useQuery } from '@tanstack/react-query';
-import api from '../../services/api';
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'react-hot-toast';
+import { settlementAPI } from '../../services/api';
+import { addDaysYmd, formatIstDate, istWeekStartYmd, rupees, upiPayLink } from '../../utils/finance';
+import {
+  OrderCounter, PaymentDetailsForm, StatementTable, StatusPill, dueLabel
+} from '../../components/settlements/SettlementParts';
 
+const errorMessage = (error, fallback) => error?.response?.data?.message || fallback;
+
+// Full class names so Tailwind keeps them
+const TONES = {
+  gray: 'bg-gray-50 border-gray-200 text-gray-800',
+  red: 'bg-red-50 border-red-200 text-red-800',
+  green: 'bg-green-50 border-green-200 text-green-800',
+  blue: 'bg-blue-50 border-blue-200 text-blue-800'
+};
+
+const Card = ({ title, amount, subtitle, tone = 'gray' }) => (
+  <div className={`rounded-lg p-4 border ${TONES[tone]}`}>
+    <p className="text-xs text-gray-600 mb-1">{title}</p>
+    <p className="text-2xl font-bold">{amount}</p>
+    {subtitle && <p className="text-xs text-gray-500 mt-1">{subtitle}</p>}
+  </div>
+);
+
+/**
+ * Merchant payouts: what is due to the platform for DELIVERED orders (settled weekly by UPI),
+ * the weekly statement and past settlements. Orders not delivered yet are shown but never asked for.
+ */
 const Payouts = () => {
-  const { data: ordersData, isLoading } = useQuery({
-    queryKey: ['merchant-orders'],
-    queryFn: async () => {
-      const res = await api.get('/api/orders');
-      return res.data;
-    }
+  const queryClient = useQueryClient();
+  const [weekStart, setWeekStart] = useState(istWeekStartYmd());
+  const weekEnd = addDaysYmd(weekStart, 6);
+  const thisWeek = istWeekStartYmd();
+
+  const { data: summary, isLoading } = useQuery({
+    queryKey: ['merchant-settlement-summary'],
+    queryFn: () => settlementAPI.getSummary()
+  });
+  const { data: statement, isLoading: statementLoading } = useQuery({
+    queryKey: ['merchant-statement', weekStart],
+    queryFn: () => settlementAPI.getStatement({ from: weekStart, to: weekEnd })
+  });
+  const { data: settlements = [] } = useQuery({
+    queryKey: ['merchant-settlements'],
+    queryFn: () => settlementAPI.list()
   });
 
-  const orders = ordersData?.orders || [];
-
-  // Calculate totals across all orders
-  const totals = orders.reduce((acc, order) => {
-    if (order.merchantPayout) {
-      acc.totalCOD += order.merchantPayout.codCollectionAmount || 0;
-      acc.totalPayout += order.merchantPayout.netPayout || 0;
-      acc.totalCommission += order.merchantPayout.platformCommission || 0;
-      acc.totalPlatformFee += order.merchantPayout.platformFeeShare || 0;
-      acc.totalDelivery += order.merchantPayout.deliveryShare || 0;
-      acc.totalTax += order.merchantPayout.taxShare || 0;
-
-      // Use stored amountOwePlatform from database (single source of truth)
-      acc.totalOwePlatform += order.merchantPayout.amountOwePlatform || 0;
-    }
-    return acc;
-  }, {
-    totalCOD: 0,
-    totalPayout: 0,
-    totalCommission: 0,
-    totalPlatformFee: 0,
-    totalDelivery: 0,
-    totalTax: 0,
-    totalOwePlatform: 0
+  const saveDetails = useMutation({
+    mutationFn: settlementAPI.savePaymentDetails,
+    onSuccess: () => {
+      toast.success('Payment details saved');
+      queryClient.invalidateQueries({ queryKey: ['merchant-settlement-summary'] });
+    },
+    onError: (error) => toast.error(errorMessage(error, 'Could not save payment details'))
   });
 
-  const totalOwePlatform = totals.totalOwePlatform;
+  const due = summary?.due?.amountDue || 0;
+  const payTo = summary?.payTo;
+  const openSettlements = settlements.filter((s) => s.status === 'pending');
+  const toPay = openSettlements.filter((s) => s.totals.amountDue > 0);
 
   return (
-    <div className="p-6">
-      <h1 className="text-2xl font-bold mb-6">Payouts & Settlements</h1>
+    <div className="p-6 space-y-8">
+      <div>
+        <h1 className="text-2xl font-bold">Payouts & Settlements</h1>
+        <p className="text-sm text-gray-600 mt-1">
+          You collect cash on delivery and pay Chardeevari its share weekly by UPI. When Chardeevari owes you
+          (for example a free order with an app discount), it pays you instead. Only delivered orders are due.
+        </p>
+      </div>
 
       {isLoading ? (
         <div className="text-center py-8">Loading...</div>
-      ) : (
+      ) : summary && (
         <>
-          {/* Summary Card */}
-          <div className="bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg shadow-lg p-6 mb-8 text-white">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div>
-                <p className="text-sm opacity-90 mb-1">Total COD Collected</p>
-                <p className="text-3xl font-bold">₹{totals.totalCOD.toLocaleString()}</p>
-              </div>
-              <div>
-                <p className="text-sm opacity-90 mb-1">Your Total Payout</p>
-                <p className="text-3xl font-bold text-green-300">₹{totals.totalPayout.toLocaleString()}</p>
-              </div>
-              <div className="border-l-2 border-white/30 pl-6">
-                <p className="text-sm opacity-90 mb-1">
-                  {totalOwePlatform >= 0 ? 'You Owe Platform' : 'Platform Owes You'}
-                </p>
-                <p className={`text-4xl font-black ${totalOwePlatform >= 0 ? 'text-red-300' : 'text-green-300'}`}>
-                  ₹{Math.abs(totalOwePlatform).toLocaleString()}
-                </p>
-                <p className="text-xs mt-2 opacity-75">
-                  {totalOwePlatform >= 0
-                    ? 'Transfer this amount to platform'
-                    : 'Platform will pay you this amount'}
-                </p>
-              </div>
-            </div>
-
-            {/* Breakdown */}
-            <div className="mt-6 pt-6 border-t border-white/30">
-              <p className="text-sm font-semibold mb-3">Total Platform Charges:</p>
-              <div className="grid grid-cols-3 gap-4 text-sm">
-                <div>
-                  <p className="opacity-75">Commission</p>
-                  <p className="font-semibold">₹{totals.totalCommission.toLocaleString()}</p>
-                </div>
-                <div>
-                  <p className="opacity-75">Platform Fee</p>
-                  <p className="font-semibold">₹{totals.totalPlatformFee.toLocaleString()}</p>
-                </div>
-                <div>
-                  <p className="opacity-75">Delivery Share</p>
-                  <p className="font-semibold">₹{totals.totalDelivery.toLocaleString()}</p>
-                </div>
-              </div>
-            </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card
+              title="Due now (delivered, not settled)"
+              amount={dueLabel(due)}
+              subtitle={`${summary.due.orders} orders · cash collected ${rupees(summary.due.codCollected)}`}
+              tone={due > 0 ? 'red' : 'green'}
+            />
+            <Card
+              title="In settlement (awaiting payment)"
+              amount={dueLabel(summary.inSettlement.amountDue)}
+              subtitle={`${summary.inSettlement.orders} orders`}
+              tone="blue"
+            />
+            <Card
+              title="Settled so far (net paid to Chardeevari)"
+              amount={rupees(summary.settled.amountDue)}
+              subtitle={`${summary.settled.orders} orders · you kept ${rupees(summary.settled.merchantNet)}`}
+              tone="green"
+            />
+            <Card
+              title="Not delivered yet (not due)"
+              amount={`${summary.upcoming.orders} orders`}
+              subtitle={`After delivery: ${dueLabel(summary.upcoming.amountDue)}`}
+            />
           </div>
 
-          {/* Per-Order Breakdown */}
-          <div>
-            <h2 className="text-xl font-semibold mb-4">Order-wise Breakdown</h2>
-
-            {orders.length === 0 ? (
-              <div className="bg-white rounded-lg shadow p-8 text-center text-gray-500">
-                No orders found
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {orders.map(order => (
-                  order.merchantPayout && (
-                    <div key={order._id} className="bg-white rounded-lg shadow-md overflow-hidden">
-                      {/* Order Header */}
-                      <div className="bg-gray-50 px-6 py-3 border-b flex justify-between items-center">
-                        <div>
-                          <span className="font-semibold text-gray-900">Order #{order.orderNumber}</span>
-                          <span className="text-sm text-gray-500 ml-4">
-                            {new Date(order.createdAt).toLocaleDateString('en-IN', {
-                              day: 'numeric',
-                              month: 'short',
-                              year: 'numeric'
-                            })}
-                          </span>
-                        </div>
-                        <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                          order.orderStatus === 'delivered'
-                            ? 'bg-green-100 text-green-800'
-                            : order.orderStatus === 'processing'
-                            ? 'bg-blue-100 text-blue-800'
-                            : 'bg-yellow-100 text-yellow-800'
-                        }`}>
-                          {order.orderStatus?.charAt(0).toUpperCase() + order.orderStatus?.slice(1)}
-                        </span>
-                      </div>
-
-                      {/* Payout Details */}
-                      <div className="p-6">
-                        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-4">
-                          <div className="bg-green-50 rounded-lg p-4">
-                            <p className="text-xs text-gray-600 mb-1">COD Collected</p>
-                            <p className="text-2xl font-bold text-green-700">
-                              ₹{order.merchantPayout.codCollectionAmount?.toLocaleString()}
-                            </p>
-                          </div>
-                          <div className="bg-blue-50 rounded-lg p-4">
-                            <p className="text-xs text-gray-600 mb-1">Your Base Cost</p>
-                            <p className="text-2xl font-bold text-blue-700">
-                              ₹{order.merchantPayout.itemsBaseValue?.toLocaleString()}
-                            </p>
-                          </div>
-                          <div className="bg-purple-50 rounded-lg p-4">
-                            <p className="text-xs text-gray-600 mb-1">Your Payout</p>
-                            <p className="text-2xl font-bold text-purple-700">
-                              ₹{order.merchantPayout.netPayout?.toLocaleString()}
-                            </p>
-                          </div>
-                          <div className={`rounded-lg p-4 ${
-                            (order.merchantPayout.amountOwePlatform || 0) >= 0
-                              ? 'bg-red-50'
-                              : 'bg-green-50'
-                          }`}>
-                            <p className="text-xs text-gray-600 mb-1">
-                              {(order.merchantPayout.amountOwePlatform || 0) >= 0
-                                ? 'Owe Platform'
-                                : 'Platform Owes'}
-                            </p>
-                            <p className={`text-2xl font-bold ${
-                              (order.merchantPayout.amountOwePlatform || 0) >= 0
-                                ? 'text-red-700'
-                                : 'text-green-700'
-                            }`}>
-                              ₹{Math.abs(order.merchantPayout.amountOwePlatform || 0).toLocaleString()}
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Items List */}
-                        <div className="border-t pt-4">
-                          <p className="text-sm font-semibold text-gray-700 mb-2">
-                            Items ({order.merchantPayout.itemsCount}):
-                          </p>
-                          <div className="space-y-1 text-sm text-gray-600">
-                            {order.items?.map((item, idx) => (
-                              <div key={idx} className="flex justify-between">
-                                <span>• {item.productName} × {item.quantity}</span>
-                                <span className="font-medium">₹{item.totalPrice?.toLocaleString()}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* GST Breakdown */}
-                        {order.merchantPayout.gstMode !== 'no-gst' && (
-                          <div className="border-t mt-4 pt-4">
-                            <p className="text-sm font-semibold text-gray-700 mb-2">GST Breakdown:</p>
-                            <div className="grid grid-cols-2 gap-4 text-sm">
-                              <div className="flex justify-between">
-                                <span className="text-gray-600">Merchant GST (to govt):</span>
-                                <span className="font-medium">₹{(order.merchantPayout.merchantGSTShare || 0).toLocaleString()}</span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-gray-600">Platform GST (to remit):</span>
-                                <span className="font-medium">₹{(order.merchantPayout.platformGSTShare || 0).toLocaleString()}</span>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Platform Charges */}
-                        <div className="border-t mt-4 pt-4">
-                          <p className="text-sm font-semibold text-gray-700 mb-2">Platform Charges to Remit:</p>
-                          <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
-                            <div className="flex justify-between">
-                              <span className="text-gray-600">Commission (base):</span>
-                              <span className="font-medium">₹{(order.merchantPayout.platformCommission || 0).toLocaleString()}</span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-gray-600">Platform GST:</span>
-                              <span className="font-medium">₹{(order.merchantPayout.platformGSTShare || 0).toLocaleString()}</span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-gray-600">Platform Fee:</span>
-                              <span className="font-medium">₹{(order.merchantPayout.platformFeeShare || 0).toLocaleString()}</span>
-                            </div>
-                            {order.merchantPayout.platformDeliveryShare > 0 && (
-                              <div className="flex justify-between">
-                                <span className="text-gray-600">Platform Delivery Share:</span>
-                                <span className="font-medium">₹{(order.merchantPayout.platformDeliveryShare || 0).toLocaleString()}</span>
-                              </div>
-                            )}
-                          </div>
-                          <div className="mt-3 pt-3 border-t flex justify-between font-semibold">
-                            <span className="text-gray-700">Total to Remit:</span>
-                            <span className="text-red-700">
-                              ₹{(order.merchantPayout.amountOwePlatform || 0).toLocaleString()}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Customer Info */}
-                        <div className="border-t mt-4 pt-4 text-sm text-gray-600">
-                          <p><strong>Customer:</strong> {order.customerName} ({order.customerPhone})</p>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                ))}
+          <div className="bg-white rounded-lg shadow p-4 flex flex-wrap items-center justify-between gap-3">
+            <OrderCounter counter={summary.counter} />
+            {toPay.length > 0 && payTo?.upiId && (
+              <div className="text-sm">
+                Pay settlements to UPI <span className="font-mono font-semibold">{payTo.upiId}</span>
+                {payTo.payeeName && ` (${payTo.payeeName})`}
               </div>
             )}
           </div>
         </>
       )}
+
+      {openSettlements.length > 0 && (
+        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 space-y-2">
+          <h2 className="font-semibold">Open settlements</h2>
+          {openSettlements.map((s) => (
+            <div key={s._id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span>
+                {formatIstDate(s.fromDate)} – {formatIstDate(s.toDate)} · {s.totals.orders} orders ·{' '}
+                <span className="font-semibold">{dueLabel(s.totals.amountDue)}</span>
+              </span>
+              {s.totals.amountDue > 0 && payTo?.upiId && (
+                <a
+                  href={upiPayLink({
+                    upiId: payTo.upiId,
+                    payeeName: payTo.payeeName,
+                    amount: s.totals.amountDue,
+                    note: `Settlement ${s.fromDate} to ${s.toDate}`
+                  })}
+                  className="bg-green-600 text-white px-3 py-1.5 rounded-md hover:bg-green-700"
+                >
+                  Pay {rupees(s.totals.amountDue)} by UPI
+                </a>
+              )}
+              {s.totals.amountDue < 0 && (
+                <span className="text-xs text-gray-700">
+                  {summary?.merchant?.upiId
+                    ? <>Chardeevari will pay to your UPI <span className="font-mono">{summary.merchant.upiId}</span></>
+                    : 'Add your UPI ID below so Chardeevari can pay you'}
+                </span>
+              )}
+            </div>
+          ))}
+          {toPay.length > 0 && (
+            <p className="text-xs text-gray-600">After paying, share the UPI reference with the Chardeevari team so they can mark it paid.</p>
+          )}
+        </div>
+      )}
+
+      <div className="bg-white rounded-lg shadow">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b">
+          <h2 className="text-lg font-semibold">
+            Weekly statement: {formatIstDate(weekStart)} – {formatIstDate(weekEnd)}
+          </h2>
+          <div className="flex gap-2">
+            <button className="px-3 py-1.5 border rounded-md text-sm" onClick={() => setWeekStart(addDaysYmd(weekStart, -7))}>
+              ← Previous week
+            </button>
+            <button
+              className="px-3 py-1.5 border rounded-md text-sm disabled:opacity-40"
+              disabled={weekStart >= thisWeek}
+              onClick={() => setWeekStart(addDaysYmd(weekStart, 7))}
+            >
+              Next week →
+            </button>
+          </div>
+        </div>
+        {statementLoading ? (
+          <div className="p-6 text-center">Loading statement...</div>
+        ) : statement?.lines?.length ? (
+          <>
+            <StatementTable lines={statement.lines} totals={statement.totals} />
+            <p className="px-4 py-3 text-sm text-gray-700 border-t">
+              Still unsettled this week: <span className="font-semibold">{dueLabel(statement.unsettled.amountDue)}</span>
+              {' '}({statement.unsettled.orders} orders)
+            </p>
+          </>
+        ) : (
+          <div className="p-6 text-center text-gray-500">No delivered orders this week</div>
+        )}
+      </div>
+
+      <div className="bg-white rounded-lg shadow">
+        <h2 className="text-lg font-semibold px-4 py-3 border-b">Settlement history</h2>
+        {settlements.length === 0 ? (
+          <div className="p-6 text-center text-gray-500">No settlements yet</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-gray-200 text-sm">
+              <thead className="bg-gray-50">
+                <tr className="text-xs text-gray-500 uppercase">
+                  <th className="px-3 py-2 text-left">Period</th>
+                  <th className="px-3 py-2 text-right">Orders</th>
+                  <th className="px-3 py-2 text-right">Commission</th>
+                  <th className="px-3 py-2 text-right">Amount</th>
+                  <th className="px-3 py-2 text-left">Status</th>
+                  <th className="px-3 py-2 text-left">Paid on / UPI ref</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {settlements.map((s) => (
+                  <tr key={s._id}>
+                    <td className="px-3 py-2 whitespace-nowrap">{formatIstDate(s.fromDate)} – {formatIstDate(s.toDate)}</td>
+                    <td className="px-3 py-2 text-right">{s.totals.orders}</td>
+                    <td className="px-3 py-2 text-right">{rupees(s.totals.commission)}</td>
+                    <td className="px-3 py-2 text-right font-semibold">{dueLabel(s.totals.amountDue)}</td>
+                    <td className="px-3 py-2"><StatusPill status={s.status} settlement /></td>
+                    <td className="px-3 py-2">{s.paidAt ? `${formatIstDate(s.paidAt)} · ${s.upiRef || '—'}` : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="bg-white rounded-lg shadow p-4">
+        <h2 className="text-lg font-semibold mb-1">Your payment details</h2>
+        <p className="text-sm text-gray-600 mb-4">Used when the platform owes you money in a settlement.</p>
+        <PaymentDetailsForm
+          details={summary?.merchant}
+          onSave={(details) => saveDetails.mutate(details)}
+          saving={saveDetails.isPending}
+        />
+      </div>
     </div>
   );
 };

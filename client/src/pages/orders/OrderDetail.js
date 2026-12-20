@@ -1,17 +1,23 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { PageSpinner } from '../../components/ui/Spinner';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { orderAPI } from '../../services/api';
 import { useTranslation } from 'react-i18next';
+import InvoiceModal, { useInvoiceInfo } from '../../components/invoice/InvoiceModal';
+import BillSummary from '../../components/invoice/BillSummary';
+import { buildInvoice, formatRupees } from '../../utils/invoice';
 
 const OrderDetail = () => {
   const { t } = useTranslation('orders');
+  const { t: tInvoice } = useTranslation('invoice');
   const { id } = useParams();
+  const [showBill, setShowBill] = useState(false);
+  const invoiceInfo = useInvoiceInfo();
 
   const { data: order, isLoading, error } = useQuery({
     queryKey: ['order', id],
-  queryFn: () => orderAPI.getById(id)
+    queryFn: () => orderAPI.getOrder(id)
   });
 
   const getStatusColor = (status) => {
@@ -53,6 +59,8 @@ const OrderDetail = () => {
     );
   }
 
+  const bill = buildInvoice(order, invoiceInfo);
+
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
@@ -67,7 +75,7 @@ const OrderDetail = () => {
             </p>
 
             {/* Expected Delivery Time */}
-            {order.expectedDeliveryDate && order.status !== 'delivered' && order.status !== 'cancelled' && (
+            {order.expectedDeliveryDate && order.orderStatus !== 'delivered' && order.orderStatus !== 'cancelled' && (
               <div className="mt-4">
                 {(() => {
                   const now = new Date();
@@ -113,8 +121,8 @@ const OrderDetail = () => {
               </div>
             )}
           </div>
-          <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(order.status)}`}>
-            {t(`status.${order.status}`, { defaultValue: order.status })}
+          <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(order.orderStatus)}`}>
+            {t(`status.${order.orderStatus}`, { defaultValue: order.orderStatus })}
           </span>
         </div>
 
@@ -123,15 +131,17 @@ const OrderDetail = () => {
           <h2 className="text-lg font-semibold text-gray-900 mb-4">{t('items.title')}</h2>
           <div className="space-y-4">
             {order.items?.map((item, index) => (
-              <div key={index} className="flex justify-between items-center p-4 bg-gray-50 rounded-lg">
+              <div key={item._id || index} className="flex justify-between items-center p-4 bg-gray-50 rounded-lg">
                 <div>
-                  <h3 className="font-medium text-gray-900">{item.name}</h3>
+                  <h3 className={`font-medium ${item.itemStatus === 'cancelled' ? 'text-gray-400 line-through' : 'text-gray-900'}`}>
+                    {item.productName}{item.variantLabel && !String(item.productName).includes(item.variantLabel) ? ` (${item.variantLabel})` : ''}
+                  </h3>
                   <p className="text-sm text-gray-600">
-                    {t('detail.itemLine', { quantity: item.quantity, price: item.price, unit: item.unit })}
+                    {t('detail.itemLine', { quantity: item.quantity, price: formatRupees(item.unitPrice), unit: t(`rates:units.${item.unit}`, { defaultValue: item.unit }) })}
                   </p>
                 </div>
                 <span className="font-medium text-gray-900">
-                  ₹{item.price * item.quantity}
+                  {formatRupees(item.totalPrice ?? (item.unitPrice || 0) * item.quantity)}
                 </span>
               </div>
             ))}
@@ -141,31 +151,15 @@ const OrderDetail = () => {
         {/* Order Summary */}
         <div className="mb-6">
           <h2 className="text-lg font-semibold text-gray-900 mb-4">{t('detail.summary')}</h2>
-          <div className="space-y-2">
-            <div className="flex justify-between">
-              <span className="text-gray-600">{t('price.subtotal')}:</span>
-              <span className="font-medium">₹{order.subtotal}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-600">{t('price.tax')}:</span>
-              <span className="font-medium">₹{order.tax}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-600">{t('price.deliveryCharge')}{order.deliveryCharge === 0 ? ` (${t('price.free')})` : ''}:</span>
-              <span className="font-medium">{order.deliveryCharge === 0 ? '₹0' : `₹${order.deliveryCharge}`}</span>
-            </div>
-            {order.appFirstOrderDiscount > 0 && (
-              <div className="flex justify-between text-green-700">
-                <span>{t('price.appFirstOrder')}:</span>
-                <span className="font-medium">−₹{order.appFirstOrderDiscount}</span>
-              </div>
-            )}
-            <div className="flex justify-between text-lg font-bold border-t border-gray-200 pt-2">
-              <span className="text-gray-900">{t('price.total')}:</span>
-              <span className="text-gray-900">₹{order.totalAmount}</span>
-            </div>
-          </div>
+          <BillSummary bill={bill} />
+          <button
+            onClick={() => setShowBill(true)}
+            className="mt-4 px-4 py-2 rounded-lg border border-blue-600 text-blue-700 font-semibold hover:bg-blue-50"
+          >
+            {tInvoice('view')}
+          </button>
         </div>
+        {showBill && <InvoiceModal order={order} onClose={() => setShowBill(false)} />}
 
         {/* Shipping Information */}
         <div className="mb-6">

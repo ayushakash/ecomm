@@ -7,21 +7,27 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { Button, ScreenHeader, Text } from '../../../components/ui';
 import { colors, SCREEN_PADDING, spacing } from '../../../theme';
-import type { Order } from '../../../types/models';
+import { usePublicSettings } from '../../../hooks/queries';
+import { buildInvoice, type InvoiceSource } from '../../../utils/invoice';
 import { toast } from '../../../utils/toast';
 import { buildInvoiceHtml } from './invoiceHtml';
 
 export interface InvoiceModalProps {
   visible: boolean;
   onClose: () => void;
-  order: Order;
+  /** A stored order, or a checkout preview (utils/invoice.previewToOrder) with `sample`. */
+  order: InvoiceSource;
+  sample?: boolean;
 }
 
-/** GST invoice preview (GSTInvoicePreview.js) with Print and Share-as-PDF via expo-print / expo-sharing. */
-export function InvoiceModal({ visible, onClose, order }: InvoiceModalProps) {
+/** Bill / GST tax invoice (same model as the web InvoiceModal) with Print and Share-as-PDF via expo-print / expo-sharing. */
+export function InvoiceModal({ visible, onClose, order, sample = false }: InvoiceModalProps) {
   const { t } = useTranslation('orders');
   const insets = useSafeAreaInsets();
-  const html = useMemo(() => (visible ? buildInvoiceHtml(order) : ''), [visible, order]);
+  const { data: settings } = usePublicSettings();
+  const invoice = useMemo(() => (visible ? buildInvoice(order, settings?.invoiceInfo) : null), [visible, order, settings?.invoiceInfo]);
+  const html = useMemo(() => (invoice ? buildInvoiceHtml(invoice, { sample }) : ''), [invoice, sample]);
+  const title = sample ? t('invoice.sampleTitle') : invoice?.kind === 'tax' ? t('invoice.title') : t('invoice.billOfSupply');
   const [busy, setBusy] = useState<'print' | 'share' | null>(null);
 
   const print = async () => {
@@ -66,8 +72,8 @@ export function InvoiceModal({ visible, onClose, order }: InvoiceModalProps) {
       <View style={styles.root}>
         <ScreenHeader
           compact
-          title={t('invoice.title')}
-          subtitle={`#${order.orderNumber}`}
+          title={title}
+          subtitle={sample ? undefined : `#${order.orderNumber}`}
           back={onClose}
           backIcon="close"
           safeTop={Platform.OS !== 'ios'}

@@ -15,8 +15,11 @@ const Category = require('../models/Category');
 const MerchantProduct = require('../models/MerchantProduct');
 const { seedAreas } = require('../scripts/seedAreas');
 const {
-  setGSTMode, createCustomer, createMerchant, createNonVariantProduct, createVariantProduct, generateToken,
+  setGSTMode, createCustomer, createMerchant: createAnyMerchant, createNonVariantProduct, createVariantProduct, generateToken,
 } = require('./helpers/fixtures');
+
+// Ranchi partners: a merchant without an area counts as citywide only in Ranchi
+const createMerchant = (overrides = {}) => createAnyMerchant({ city: 'Ranchi', ...overrides });
 
 let areas;
 beforeEach(async () => {
@@ -32,7 +35,8 @@ const adminToken = async () => {
 const cartTotals = async (customer, items, extra = {}) => (await request(app)
   .post('/api/orders/calculate-cart-totals')
   .set('Authorization', `Bearer ${customer.token}`)
-  .send({ items, addressId: customer.address._id, ...extra })
+  // A client areaId is only a browsing estimate (no address yet); with an address the address decides
+  .send({ items, ...(extra.areaId ? {} : { addressId: customer.address._id }), ...extra })
   .expect(200)).body;
 
 const listPrice = async (productId, query = {}) => {
@@ -44,7 +48,7 @@ describe('Area-wise prices', () => {
   it('no areaId ⇒ the same prices as before on list, detail and cart totals, even with area prices set', async () => {
     await setGSTMode('exclusive');
     const customer = await createCustomer();
-    const { merchant } = await createMerchant();
+    const { merchant } = await createMerchant({ city: 'Ranchi' }); // citywide Ranchi partner (no areaId)
     const { product } = await createNonVariantProduct({ merchantId: merchant._id, adminPrice: 600 });
 
     const before = {
@@ -69,7 +73,7 @@ describe('Area-wise prices', () => {
   it('uses the area price for that area only; another area or an unknown areaId gets the default', async () => {
     await setGSTMode('exclusive');
     const customer = await createCustomer();
-    const { merchant } = await createMerchant();
+    const { merchant } = await createMerchant({ city: 'Ranchi' }); // citywide Ranchi partner (no areaId)
     const { product } = await createNonVariantProduct({ merchantId: merchant._id, adminPrice: 600 });
     product.areaPricing = [{ areaId: areas.Kokar._id, price: 550 }];
     await product.save();
@@ -96,17 +100,18 @@ describe('Area-wise prices', () => {
   it('variant area prices apply per size; a size without an area price keeps its default price', async () => {
     await setGSTMode('inclusive');
     const customer = await createCustomer();
-    const { merchant } = await createMerchant();
+    const { merchant } = await createMerchant({ city: 'Ranchi' }); // citywide Ranchi partner (no areaId)
     const { product } = await createVariantProduct({ merchantId: merchant._id });
     product.areaPricing = [{ areaId: areas.Kokar._id, variantPrices: [{ label: '8mm', price: 230 }] }];
     await product.save();
 
     const detail = (await request(app).get(`/api/products/${product._id}`).query({ areaId: String(areas.Kokar._id) }).expect(200)).body;
-    expect(detail.variants.map(v => [v.label, v.price])).toEqual([['8mm', 230], ['10mm', 350]]);
+    // Shown sizes carry GST in inclusive mode, like the cart line (230 → 271.40, 350 → 413)
+    expect(detail.variants.map(v => [v.label, v.price])).toEqual([['8mm', 271.4], ['10mm', 413]]);
     const listed = await listPrice(product._id, { areaId: String(areas.Kokar._id) });
-    expect(listed.variants.map(v => v.price)).toEqual([230, 350]);
+    expect(listed.variants.map(v => v.price)).toEqual([271.4, 413]);
     const plain = (await request(app).get(`/api/products/${product._id}`).expect(200)).body;
-    expect(plain.variants.map(v => v.price)).toEqual([250, 350]);
+    expect(plain.variants.map(v => v.price)).toEqual([295, 413]);
 
     const totals = await cartTotals(customer, [
       { productId: product._id, variantLabel: '8mm', quantity: 1 },
@@ -123,7 +128,7 @@ describe('Area-wise prices', () => {
     ])('%s', async (bulkMode, bulkTiers, bulkPrice) => {
       await setGSTMode('exclusive');
       const customer = await createCustomer();
-      const { merchant } = await createMerchant();
+      const { merchant } = await createMerchant({ city: 'Ranchi' }); // citywide Ranchi partner (no areaId)
       const { product } = await createNonVariantProduct({ merchantId: merchant._id, adminPrice: 600 });
       Object.assign(product, { bulkMode, bulkTiers, areaPricing: [{ areaId: areas.Kokar._id, price: 550 }] });
       await product.save();
@@ -138,7 +143,7 @@ describe('Area-wise prices', () => {
     it('perSize: bulk size prices stay absolute (below the area price), never above it', async () => {
       await setGSTMode('exclusive');
       const customer = await createCustomer();
-      const { merchant } = await createMerchant();
+      const { merchant } = await createMerchant({ city: 'Ranchi' }); // citywide Ranchi partner (no areaId)
       const { product } = await createVariantProduct({ merchantId: merchant._id });
       Object.assign(product, {
         bulkMode: 'perSize',
@@ -159,7 +164,7 @@ describe('Area-wise prices', () => {
   it('derives the area from addressId (address.areaId), over a different areaId in the body', async () => {
     await setGSTMode('exclusive');
     const customer = await createCustomer();
-    const { merchant } = await createMerchant();
+    const { merchant } = await createMerchant({ city: 'Ranchi' }); // citywide Ranchi partner (no areaId)
     const { product } = await createNonVariantProduct({ merchantId: merchant._id, adminPrice: 600 });
     product.areaPricing = [{ areaId: areas.Kokar._id, price: 550 }, { areaId: areas.Hatia._id, price: 580 }];
     await product.save();
@@ -168,7 +173,7 @@ describe('Area-wise prices', () => {
 
     const totals = await cartTotals(customer, [{ productId: product._id, quantity: 1 }]);
     expect(totals.items[0].unitPrice).toBe(550);
-    const withBody = await cartTotals(customer, [{ productId: product._id, quantity: 1 }], { areaId: areas.Hatia._id });
+    const withBody = await cartTotals(customer, [{ productId: product._id, quantity: 1 }], { areaId: areas.Hatia._id, addressId: customer.address._id });
     expect(withBody.items[0].unitPrice).toBe(550);
 
     const res = await request(app)
@@ -190,7 +195,7 @@ describe('Area-wise prices', () => {
   it('admin saves area prices; unknown area or a size the product lacks → 400', async () => {
     await setGSTMode('exclusive');
     const token = await adminToken();
-    const { merchant } = await createMerchant();
+    const { merchant } = await createMerchant({ city: 'Ranchi' }); // citywide Ranchi partner (no areaId)
     const { product } = await createVariantProduct({ merchantId: merchant._id });
     const put = (body) => request(app).put(`/api/products/${product._id}`).set('Authorization', `Bearer ${token}`).send(body);
 
@@ -370,7 +375,7 @@ describe('Order routing to the area partner', () => {
 
   it('leaves the item unassigned (claim pool) when only a citywide merchant without an area stocks it in the zone', async () => {
     const hatia = await partner('Hatia'); // South/West, not East
-    const { merchant: citywide } = await createMerchant(); // legacy, no areaId
+    const { merchant: citywide } = await createMerchant({ city: 'Ranchi' }); // legacy citywide Ranchi partner, no areaId
     const product = await cementProduct(hatia._id);
     await stockFor(citywide._id, product._id);
 
@@ -425,7 +430,7 @@ describe('Area-wise availability', () => {
 
   it('citywide (no-area) merchant stock shows everywhere; isAvailable:false hides it in that area only', async () => {
     const customer = await createCustomer();
-    const { merchant } = await createMerchant();
+    const { merchant } = await createMerchant({ city: 'Ranchi' }); // citywide Ranchi partner (no areaId)
     const product = await cementFor(merchant._id);
     const other = await cementFor(merchant._id);
 
@@ -494,7 +499,7 @@ describe('Area-wise availability', () => {
   });
 
   it('pages and counts only area-available products', async () => {
-    const { merchant: citywide } = await createMerchant();
+    const { merchant: citywide } = await createMerchant({ city: 'Ranchi' }); // citywide Ranchi partner (no areaId)
     const { merchant: hatia } = await createMerchant({ areaId: areas.Hatia._id });
     for (let i = 0; i < 3; i++) await cementFor(citywide._id);
     for (let i = 0; i < 3; i++) await cementFor(hatia._id);

@@ -39,9 +39,9 @@ describe('applyBulkTier', () => {
     expect(applyBulkTier({}, 330, 1000)).toEqual({ unitPrice: 330, tier: null, discountPerUnit: 0 });
   });
 
-  it('never goes below zero when the discount exceeds the price', () => {
+  it('never makes the line free when the discount exceeds the price (floor ₹0.01)', () => {
     const big = { bulkTiers: [{ minQty: 2, discountPerUnit: 500 }] };
-    expect(applyBulkTier(big, 330, 5)).toEqual({ unitPrice: 0, tier: { minQty: 2 }, discountPerUnit: 330 });
+    expect(applyBulkTier(big, 330, 5)).toEqual({ unitPrice: 0.01, tier: { minQty: 2 }, discountPerUnit: 329.99 });
   });
 
   it('percent: rounds the bulk price to paise', () => {
@@ -121,7 +121,7 @@ describe('Bulk tiers in order pricing', () => {
     expect(res.body.order.subtotal).toBe(25000);
   });
 
-  it('variant (GST inclusive mode): exact ₹ off the shown variant price', async () => {
+  it('variant (GST inclusive mode): the flat ₹ off comes off before GST', async () => {
     await setGSTMode('inclusive');
     const customer = await createCustomer();
     const { merchant } = await createMerchant();
@@ -134,9 +134,10 @@ describe('Bulk tiers in order pricing', () => {
       .set('Authorization', `Bearer ${customer.token}`)
       .send({ items: [{ productId: product._id, quantity: 20, variantLabel: '8mm' }], addressId: customer.address._id })
       .expect(200);
-    // 8mm: ₹250 + 18% GST = ₹295 shown → ₹280 at 20+
-    expect(res.body.items[0].unitPrice).toBe(280);
-    expect(res.body.subtotal).toBe(5600);
+    // 8mm: (₹250 − ₹15) + 18% GST = ₹277.30 at 20+ (same goods value as exclusive mode)
+    expect(res.body.items[0].unitPrice).toBe(277.3);
+    expect(res.body.items[0].bulkDiscountPerUnit).toBe(17.7);
+    expect(res.body.subtotal).toBe(5546);
   });
 
   describe('combined quantity across sizes', () => {

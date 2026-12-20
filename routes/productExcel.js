@@ -13,14 +13,15 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const UNITS = Product.schema.path('unit').enumValues;
-const GST_RATES = Product.schema.path('gstRate').options.enum;
+const GST_RATES = Product.schema.path('gstRate').options.enum.values;
+const HSN_RE = /^(\d{4}|\d{6}|\d{8})$/;
 const GST_TYPES = Product.schema.path('gstType').enumValues;
 
 // Column header → field key. Headers are matched case-insensitively, ignoring "*" and spaces.
 const PRODUCT_COLUMNS = [
   ['SKU', 'sku', 18], ['Name*', 'name', 32], ['Description*', 'description', 40], ['Category*', 'category', 22],
   ['Brand', 'brand', 16], ['Grade', 'grade', 12], ['Unit', 'unit', 12], ['Price', 'price', 10], ['MRP', 'mrp', 10],
-  ['GST Rate', 'gstRate', 10], ['GST Type', 'gstType', 12], ['Weight (kg)', 'weight', 12],
+  ['GST Rate', 'gstRate', 10], ['GST Type', 'gstType', 12], ['HSN', 'hsnCode', 10], ['Weight (kg)', 'weight', 12],
   ['Tags', 'tags', 24], ['Images', 'images', 40], ['Enabled', 'enabled', 10]
 ];
 const VARIANT_COLUMNS = [
@@ -124,6 +125,17 @@ const parseNumber = (raw, { field, min = 0, integer = false }, errors, sheet, ro
   return n;
 };
 
+/** Selling price / cost: more than ₹0, at most 2 decimals (paise). */
+const parsePrice = (raw, field, errors, sheet, row) => {
+  if (raw === undefined) return undefined;
+  const n = Number(String(raw).replace(/[,₹\s]/g, ''));
+  if (!Number.isFinite(n) || n <= 0 || Math.round(n * 100) !== Number((n * 100).toFixed(6))) {
+    errors.push({ sheet, row, message: `${field} must be more than ₹0 with at most 2 decimals (got "${raw}")` });
+    return undefined;
+  }
+  return n;
+};
+
 const parseBool = (raw, field, errors, sheet, row) => {
   if (raw === undefined) return undefined;
   const v = normKey(raw);
@@ -154,7 +166,7 @@ router.get('/catalog/export', verifyToken, requireAdmin, async (req, res) => {
     const productSheet = addSheet(workbook, 'Products', PRODUCT_COLUMNS, products.map((p) => ({
       sku: p.sku, name: p.name, description: p.description, category: p.category?.name || '',
       brand: p.specifications?.brand || '', grade: p.specifications?.grade || '', unit: p.unit,
-      price: p.price, mrp: p.mrp, gstRate: p.gstRate, gstType: p.gstType, weight: p.weight,
+      price: p.price > 0 ? p.price : '', mrp: p.mrp, gstRate: p.gstRate, gstType: p.gstType, hsnCode: p.hsnCode || '', weight: p.weight,
       tags: (p.tags || []).join(', '), images: (p.images || []).join(', '), enabled: yesNo(p.enabled)
     })));
     listValidation(productSheet, 'unit', UNITS);
@@ -264,14 +276,18 @@ async function planCatalogImport(workbook) {
     if (row.gstType !== undefined && !GST_TYPES.includes(normKey(row.gstType))) {
       errors.push({ sheet: S, row: r, message: `GST Type "${row.gstType}" is invalid. Use: ${GST_TYPES.join(', ')}` });
     }
+    if (row.hsnCode !== undefined && !HSN_RE.test(row.hsnCode)) {
+      errors.push({ sheet: S, row: r, message: `HSN "${row.hsnCode}" is invalid. Use 4, 6 or 8 digits (e.g. 2523 cement, 7214 TMT)` });
+    }
     const fields = {
       name: row.name, description: row.description,
       brand: row.brand, grade: row.grade,
       unit: row.unit !== undefined ? normKey(row.unit) : undefined,
-      price: parseNumber(row.price, { field: 'Price' }, errors, S, r),
+      price: parsePrice(row.price, 'Price', errors, S, r),
       mrp: parseNumber(row.mrp, { field: 'MRP' }, errors, S, r),
       gstRate,
       gstType: row.gstType !== undefined ? normKey(row.gstType) : undefined,
+      hsnCode: row.hsnCode,
       weight: parseNumber(row.weight, { field: 'Weight' }, errors, S, r),
       tags: splitList(row.tags), images: splitList(row.images),
       enabled: parseBool(row.enabled, 'Enabled', errors, S, r)
@@ -310,7 +326,7 @@ async function planCatalogImport(workbook) {
       continue;
     }
     if (!row.label) { errors.push({ sheet: S, row: r, message: 'Variant Label is required' }); continue; }
-    const price = parseNumber(row.price, { field: 'Price' }, errors, S, r);
+    const price = parsePrice(row.price, 'Price', errors, S, r);
     if (row.price === undefined) errors.push({ sheet: S, row: r, message: 'Price is required' });
     const stock = parseNumber(row.stock, { field: 'Stock', integer: true }, errors, S, r);
     plan.variants = plan.variants || [];
@@ -325,6 +341,22 @@ async function planCatalogImport(workbook) {
       seenVariantSkus.set(row.sku, r);
     }
     if (price !== undefined) plan.variants.push({ label: row.label.trim(), price, stock: stock ?? 0, sku: row.sku });
+  }
+
+  // Final state of each product: an enabled product without sizes needs a price > 0; MRP can't be below the price
+  for (const p of plans) {
+    if (p.row === null) continue; // variant-only update of a catalog product
+    const hasSizes = (p.variants ?? p.doc?.variants ?? []).length > 0;
+    if (hasSizes) continue;
+    const enabled = p.fields.enabled ?? p.doc?.enabled ?? true;
+    const price = p.fields.price ?? p.doc?.price ?? 0;
+    const mrp = p.fields.mrp ?? p.doc?.mrp ?? 0;
+    if (enabled && !(price > 0)) {
+      errors.push({ sheet: 'Products', row: p.row, message: `${p.sku || p.name}: Price is required (more than ₹0) for an enabled product without sizes. Fill Price or set Enabled to No.` });
+    }
+    if (mrp > 0 && price > mrp) {
+      errors.push({ sheet: 'Products', row: p.row, message: `${p.sku || p.name}: MRP ₹${mrp} is lower than the price ₹${price}` });
+    }
   }
 
   const usedNewCategories = new Set(plans.map((p) => p.categoryKey).filter((k) => newCategories.has(k)));
@@ -352,7 +384,7 @@ function applyProductFields(doc, fields, categoryId) {
   set('description', fields.description);
   set('specifications.brand', fields.brand);
   set('specifications.grade', fields.grade);
-  ['unit', 'price', 'mrp', 'gstRate', 'gstType', 'weight', 'tags', 'images', 'enabled']
+  ['unit', 'price', 'mrp', 'gstRate', 'gstType', 'hsnCode', 'weight', 'tags', 'images', 'enabled']
     .forEach((k) => set(k, fields[k]));
   if (categoryId) doc.category = categoryId;
 }
@@ -437,7 +469,14 @@ router.get('/stock/export', verifyToken, requireMerchantOrAdmin, async (req, res
     for (const p of products) {
       const link = linkByProduct.get(String(p._id));
       const base = { sku: p.sku, productName: p.name, category: p.category?.name || '', unit: p.unit };
-      rows.push({ ...base, variant: '', price: link?.price ?? '', stock: link?.stock ?? '', enabled: link ? yesNo(link.enabled) : '' });
+      // Products with sizes are priced/stocked per size; their product row carries Enabled only
+      const sized = (p.variants || []).length > 0;
+      rows.push({
+        ...base, variant: '',
+        price: sized ? '' : link?.price ?? '',
+        stock: sized ? '' : link?.stock ?? '',
+        enabled: link ? yesNo(link.enabled) : ''
+      });
       for (const v of p.variants || []) {
         const vp = link?.variantPricing?.find((x) => normKey(x.label) === normKey(v.label));
         rows.push({ ...base, variant: v.label, price: vp?.price ?? '', stock: vp?.stock ?? '', enabled: '' });
@@ -502,10 +541,30 @@ async function planStockImport(workbook, merchant) {
     seen.set(key, r);
 
     const before = errors.length;
-    const price = parseNumber(row.price, { field: 'Price' }, errors, S, r);
+    const price = parsePrice(row.price, 'Price', errors, S, r);
     const stock = parseNumber(row.stock, { field: 'Stock', integer: true }, errors, S, r);
     const enabled = label ? undefined : parseBool(row.enabled, 'Enabled', errors, S, r);
     if (errors.length !== before || (price === undefined && stock === undefined && enabled === undefined)) continue;
+
+    // The partner's cost is never guessed: a new listing / new size needs its own price,
+    // and a product with sizes holds stock per size only.
+    const link = linkByProduct.get(String(product._id));
+    const hasSizes = (product.variants || []).length > 0;
+    if (label) {
+      const known = link?.variantPricing?.some((x) => normKey(x.label) === normKey(label));
+      if (!known && price === undefined) {
+        errors.push({ sheet: S, row: r, message: `${row.sku} / ${label}: Price is required for a size you don't sell yet` });
+        continue;
+      }
+    } else if (hasSizes) {
+      if (price !== undefined || stock !== undefined) {
+        errors.push({ sheet: S, row: r, message: `${row.sku} has sizes: set Price and Stock on its size rows, not on the product row` });
+        continue;
+      }
+    } else if (!link && price === undefined) {
+      errors.push({ sheet: S, row: r, message: `${row.sku}: Price is required to add a product you don't sell yet` });
+      continue;
+    }
 
     const id = String(product._id);
     if (!changes.has(id)) changes.set(id, { product, link: linkByProduct.get(id) || null, base: {}, variants: new Map() });
@@ -555,8 +614,7 @@ router.post('/stock/import', verifyToken, requireMerchantOrAdmin, upload.single(
           if (v.price !== undefined) existing.price = v.price;
           if (v.stock !== undefined) existing.stock = v.stock;
         } else {
-          const catalogPrice = c.product.variants.find((x) => x.label === label)?.price ?? 0;
-          link.variantPricing.push({ label, price: v.price ?? catalogPrice, stock: v.stock ?? 0 });
+          link.variantPricing.push({ label, price: v.price, stock: v.stock ?? 0 }); // price required by the plan
         }
       }
       await link.save();

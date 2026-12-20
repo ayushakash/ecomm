@@ -7,7 +7,7 @@ import DataTable from '../../commonComponents/dataTable';
 import BillStatusBadge from './BillStatusBadge';
 
 const SENDABLE = ['new', 'retry'];
-const rupees = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
+const rupees = (n) => (n === null || n === undefined ? '—' : `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
 
 const FILTERS = [
   ['sendable', 'Ready to send'],
@@ -177,6 +177,8 @@ const SendBills = ({ onOpenSettings }) => {
             ['Already sent', s.alreadySent, 'text-green-700'],
             ['No phone / walk-in', s.noPhone, 'text-gray-600'],
             ['Opted out', s.optedOut, 'text-red-700'],
+            ...(s.badAmount ? [['Unreadable / credit amount', s.badAmount, 'text-red-700']] : []),
+            ...(s.badDate ? [['Impossible / unreadable date', s.badDate, 'text-red-700']] : []),
           ].map(([label, value, cls]) => (
             <div key={label} className="bg-white rounded-lg border border-gray-200 p-3">
               <p className="text-xs text-gray-500">{label}</p>
@@ -186,6 +188,12 @@ const SendBills = ({ onOpenSettings }) => {
         </div>
       )}
 
+      {data?.rejected?.length > 0 && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          Not sent — fix the date in your billing app and upload again:{' '}
+          {data.rejected.map((r) => `${r.billNo} ("${r.value}")`).join(', ')}
+        </div>
+      )}
       {data && (
         <>
           <div className="flex flex-wrap gap-2 items-center">

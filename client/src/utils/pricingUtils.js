@@ -1,84 +1,52 @@
 /**
- * Pricing Utilities for GST Calculations
- * Handles inclusive/exclusive pricing based on platform settings
+ * Cart / checkout money helpers. Every price and total shown comes from the server's
+ * calculate-cart-totals response; these helpers only read it and format rupees to paise.
  */
 
-/**
- * Calculate display price based on GST display mode
- * @param {Number} basePrice - Admin set price (base price)
- * @param {Number} gstRate - GST rate in percentage (0, 5, 12, 18, 28)
- * @param {String} displayMode - 'inclusive' or 'exclusive'
- * @returns {Object} { displayPrice, gstAmount, totalPrice, breakdown }
- */
-export const calculateDisplayPrice = (basePrice, gstRate = 18, displayMode = 'exclusive') => {
-  const gstAmount = Math.round(basePrice * (gstRate / 100));
-  const totalPrice = basePrice + gstAmount;
+/** Round to paise. */
+export const round2 = (n) => Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
 
-  if (displayMode === 'inclusive') {
-    return {
-      displayPrice: totalPrice, // Show total price
-      gstAmount,
-      basePrice,
-      totalPrice,
-      breakdown: `₹${totalPrice} (incl. ${gstRate}% GST)`,
-      showGstSeparately: false
-    };
-  } else {
-    return {
-      displayPrice: basePrice, // Show base price
-      gstAmount,
-      basePrice,
-      totalPrice,
-      breakdown: `₹${basePrice} + ₹${gstAmount} GST`,
-      showGstSeparately: true
-    };
-  }
+/** "1,023.70" — amount to paise without the rupee sign (for i18n strings that add ₹ themselves). */
+export const formatAmount = (n) =>
+  round2(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Server-priced line for a cart item ({ _id, variantLabel }) in a calculate-cart-totals response, or null. */
+export const serverLine = (pricing, item) =>
+  pricing?.items?.find(
+    (l) => String(l.productId) === String(item._id) && (l.variantLabel || null) === (item.variantLabel || null)
+  ) || null;
+
+/** What the customer pays for the goods (GST included when charged): the free-delivery and minimum-order base. */
+export const goodsTotal = (pricing) => {
+  if (!pricing) return 0;
+  if (pricing.goodsTotal != null) return pricing.goodsTotal;
+  return round2(pricing.subtotal + (pricing.breakdown?.gstMode === 'exclusive' ? pricing.tax : 0));
 };
 
 /**
- * Calculate cart totals with per-item GST
- * @param {Array} cartItems - Cart items with product details
- * @returns {Object} Cart totals breakdown
+ * Show the base amount / GST lines? Always when GST is added on top (exclusive), or the lines would not add up;
+ * with GST inside the prices (inclusive) gstDisplayMode 'no-display' hides them unless a GST invoice is wanted.
  */
-export const calculateCartTotals = (cartItems) => {
-  let subtotal = 0;
-  let totalGst = 0;
-  const itemBreakdowns = [];
+export const showGstLines = (pricing, wantsInvoice = false) => {
+  if (!pricing || !(pricing.tax > 0)) return false;
+  const mode = pricing.breakdown?.gstMode;
+  if (mode === 'exclusive') return true;
+  return mode === 'inclusive' && (pricing.breakdown?.gstDisplayMode !== 'no-display' || wantsInvoice);
+};
 
-  cartItems.forEach(item => {
-    const basePrice = item.price || 0;
-    const gstRate = item.gstRate || 18;
-    const quantity = item.quantity || 1;
+/** "Prices include GST" note: GST is inside the prices and its lines are hidden. */
+export const showGstIncludedNote = (pricing, wantsInvoice = false) =>
+  !!pricing && pricing.tax > 0 && pricing.breakdown?.gstMode === 'inclusive' && !showGstLines(pricing, wantsInvoice);
 
-    const itemBaseTotal = basePrice * quantity;
-    const itemGst = Math.round(itemBaseTotal * (gstRate / 100));
-    const itemTotal = itemBaseTotal + itemGst;
-
-    subtotal += itemBaseTotal;
-    totalGst += itemGst;
-
-    itemBreakdowns.push({
-      productId: item._id,
-      productName: item.name,
-      quantity,
-      basePrice,
-      gstRate,
-      itemBaseTotal,
-      itemGst,
-      itemTotal
-    });
-  });
-
-  return {
-    subtotal,
-    totalGst,
-    grandTotal: subtotal + totalGst,
-    itemBreakdowns
-  };
+/** Free-delivery threshold still to reach (0 when not threshold-based or already free). */
+export const freeDeliveryShortfall = (pricing) => {
+  const config = pricing?.breakdown?.deliveryConfig;
+  if (config?.type !== 'threshold' || !(config.freeDeliveryThreshold > 0) || !(pricing.deliveryCharges > 0)) return 0;
+  return Math.max(0, round2(config.freeDeliveryThreshold - goodsTotal(pricing)));
 };
 
 /**
- * Format price for display
+ * Format price for display (rate calculator; whole rupees)
  * @param {Number} price
  * @param {Boolean} includeCurrency
  * @returns {String}

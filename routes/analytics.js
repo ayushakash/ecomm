@@ -1,7 +1,18 @@
 const express = require('express');
 const router = express.Router();
 const Analytics = require('../models/Analytics');
-const { verifyToken, requireAdmin } = require('../middleware/auth');
+const Order = require('../models/Order');
+const Merchant = require('../models/Merchant');
+const Product = require('../models/Product');
+const { verifyToken, requireAdmin, requireMerchant } = require('../middleware/auth');
+const { round2 } = require('../utils/money');
+const { sumEntries, groupEntries } = require('../utils/earningsUtils');
+const {
+  LOW_STOCK_THRESHOLD, changePct, deliveredEntries, withinDelivered, areaBreakdown, lowStockListings,
+  merchantOrderViews, sumViews, viewsDelivered, monthlyViews
+} = require('../utils/financeReports');
+const { istDayStart, istAddDays, istMonthStart, istYm } = require('../utils/istDate');
+const { claimableOrdersFilter } = require('../utils/areaRouting');
 
 /**
  * @route   POST /api/analytics/track
@@ -463,6 +474,254 @@ router.get('/city-prices/:city', async (req, res) => {
       message: 'Failed to fetch city prices',
       error: error.message
     });
+  }
+});
+
+/**
+ * @route   GET /api/analytics/admin-dashboard
+ * @desc    Admin dashboard: orders placed per IST day; delivered GMV and platform earnings from stored
+ *          payouts by IST delivery day (delivered lines only); unassigned lines, partner utilisation,
+ *          low-stock partner listings, area/zone breakdown.
+ * @access  Admin
+ */
+router.get('/admin-dashboard', verifyToken, requireAdmin, async (req, res) => {
+  try {
+    const now = new Date();
+    const todayStart = istDayStart(now);
+    const tomorrow = istAddDays(now, 1);
+    const yesterdayStart = istAddDays(now, -1);
+    const weekStart = istAddDays(now, -6);       // last 7 IST days incl. today
+    const prevWeekStart = istAddDays(now, -13);
+    const monthStart = istMonthStart(now);
+    const trendStart = istMonthStart(now, -5);   // last 6 IST months incl. this one
+    const placed = (start, end) => ({ createdAt: { $gte: start, $lt: end }, orderStatus: { $ne: 'cancelled' } });
+
+    const [
+      entries, statusRows, todaysOrders, yesterdaysOrders, weeklyOrders, prevWeeklyOrders,
+      unassignedRows, unassignedOrders, totalMerchants, approvedIds, pendingMerchants, activeRows,
+      totalProducts, topProducts, topMerchants, recentOrders
+    ] = await Promise.all([
+      deliveredEntries(),
+      Order.aggregate([{ $group: { _id: '$orderStatus', count: { $sum: 1 } } }]),
+      Order.countDocuments(placed(todayStart, tomorrow)),
+      Order.countDocuments(placed(yesterdayStart, todayStart)),
+      Order.countDocuments(placed(weekStart, tomorrow)),
+      Order.countDocuments(placed(prevWeekStart, weekStart)),
+      // Lines still waiting for a partner (no merchant, not cancelled/delivered)
+      Order.aggregate([
+        { $match: { items: { $elemMatch: { assignedMerchantId: null, itemStatus: { $nin: ['cancelled', 'delivered'] } } } } },
+        { $unwind: '$items' },
+        { $match: { 'items.assignedMerchantId': null, 'items.itemStatus': { $nin: ['cancelled', 'delivered'] } } },
+        { $count: 'count' }
+      ]),
+      Order.countDocuments({ items: { $elemMatch: { assignedMerchantId: null, itemStatus: { $nin: ['cancelled', 'delivered'] } } } }),
+      Merchant.countDocuments(),
+      Merchant.distinct('_id', { activeStatus: 'approved' }),
+      Merchant.countDocuments({ activeStatus: 'pending' }),
+      // Partners with a line assigned in the last 7 days
+      Order.aggregate([
+        { $match: { createdAt: { $gte: weekStart } } },
+        { $unwind: '$items' },
+        { $match: { 'items.assignedMerchantId': { $ne: null }, 'items.itemStatus': { $ne: 'cancelled' } } },
+        { $group: { _id: '$items.assignedMerchantId' } },
+        { $count: 'count' }
+      ]),
+      Product.countDocuments(),
+      Order.aggregate([
+        { $unwind: '$items' },
+        { $match: { 'items.itemStatus': 'delivered' } },
+        {
+          $group: {
+            _id: '$items.productId',
+            productName: { $first: '$items.productName' },
+            totalSold: { $sum: '$items.quantity' },
+            gmv: { $sum: '$items.totalPrice' }
+          }
+        },
+        { $sort: { totalSold: -1 } },
+        { $limit: 5 }
+      ]),
+      Order.aggregate([
+        { $unwind: '$items' },
+        { $match: { 'items.itemStatus': 'delivered', 'items.assignedMerchantId': { $ne: null } } },
+        { $group: { _id: { m: '$items.assignedMerchantId', o: '$_id' }, gmv: { $sum: '$items.totalPrice' } } },
+        { $group: { _id: '$_id.m', gmv: { $sum: '$gmv' }, deliveredOrders: { $sum: 1 } } },
+        { $sort: { gmv: -1 } },
+        { $limit: 5 },
+        { $lookup: { from: 'merchants', localField: '_id', foreignField: '_id', as: 'merchant' } },
+        { $unwind: '$merchant' },
+        { $project: { gmv: 1, deliveredOrders: 1, businessName: '$merchant.businessName', name: '$merchant.name' } }
+      ]),
+      Order.find()
+        .select('orderNumber customerName customerPhone totalAmount orderStatus createdAt items.productName')
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .lean()
+    ]);
+
+    const approvedMerchants = approvedIds.length;
+    const lowStockItems = await lowStockListings(approvedIds);
+    const within = (start, end) => withinDelivered(entries, start, end);
+    const earnings = {
+      today: sumEntries(within(todayStart, tomorrow)),
+      yesterday: sumEntries(within(yesterdayStart, todayStart)),
+      week: sumEntries(within(weekStart, tomorrow)),
+      prevWeek: sumEntries(within(prevWeekStart, weekStart)),
+      thisMonth: sumEntries(within(monthStart, tomorrow)),
+      allTime: sumEntries(entries)
+    };
+    const monthlyTrend = groupEntries(within(trendStart, tomorrow), (e) => istYm(e.state.deliveredAt))
+      .map(({ key, ...sums }) => ({ month: key, ...sums }))
+      .sort((a, b) => a.month.localeCompare(b.month));
+    const activeThisWeek = activeRows[0]?.count || 0;
+
+    res.json({
+      summary: {
+        todaysOrders,
+        yesterdaysOrders,
+        weeklyOrders,
+        prevWeeklyOrders,
+        unassignedItems: unassignedRows[0]?.count || 0,
+        unassignedOrders,
+        totalMerchants,
+        approvedMerchants,
+        pendingMerchants,
+        activeThisWeek,
+        totalProducts,
+        lowStockItems,
+        lowStockThreshold: LOW_STOCK_THRESHOLD
+      },
+      statusCounts: Object.fromEntries(statusRows.map((r) => [r._id, r.count])),
+      earnings,
+      changes: {
+        todaysOrders: changePct(todaysOrders, yesterdaysOrders),
+        todaysGmv: changePct(earnings.today.codCollected, earnings.yesterday.codCollected),
+        weeklyOrders: changePct(weeklyOrders, prevWeeklyOrders),
+        weeklyGmv: changePct(earnings.week.codCollected, earnings.prevWeek.codCollected)
+      },
+      insights: {
+        // Delivered GMV ÷ delivered orders
+        averageOrderValue: earnings.allTime.orders > 0 ? round2(earnings.allTime.codCollected / earnings.allTime.orders) : 0,
+        // Approved partners that received a line in the last 7 days
+        merchantUtilization: approvedMerchants > 0 ? Math.round((activeThisWeek / approvedMerchants) * 100) : 0
+      },
+      monthlyTrend,
+      topProducts: topProducts.map((p) => ({ ...p, gmv: round2(p.gmv) })),
+      topMerchants: topMerchants.map((m) => ({ ...m, gmv: round2(m.gmv) })),
+      recentOrders,
+      thisMonthByArea: await areaBreakdown(within(monthStart, tomorrow))
+    });
+  } catch (error) {
+    console.error('Admin dashboard error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+const recentView = (v) => ({
+  _id: v._id,
+  orderNumber: v.orderNumber,
+  customerName: v.customerName,
+  amount: v.amount,          // this merchant's share (cash to collect), not the whole order
+  stage: v.stage,
+  createdAt: v.createdAt
+});
+
+const countStages = (views) => views.reduce((acc, v) => ({ ...acc, [v.stage]: (acc[v.stage] || 0) + 1 }),
+  { new: 0, processing: 0, delivered: 0, cancelled: 0 });
+
+/** Delivered ÷ finished (delivered or cancelled) orders, %; null before any order finished. */
+const successRate = (stages) => {
+  const finished = stages.delivered + stages.cancelled;
+  return finished > 0 ? Math.round((stages.delivered / finished) * 100) : null;
+};
+
+/**
+ * @route   GET /api/analytics/merchant-dashboard
+ * @desc    Merchant's own dashboard. Counts are orders (not lines); money is the merchant's share from its
+ *          stored payouts: cash collected and what it keeps (earnings), by IST delivery day.
+ * @access  Merchant
+ */
+router.get('/merchant-dashboard', verifyToken, requireMerchant, async (req, res) => {
+  try {
+    const now = new Date();
+    const todayStart = istDayStart(now);
+    const tomorrow = istAddDays(now, 1);
+    const yesterdayStart = istAddDays(now, -1);
+    const [views, unassignedOrders, lowStockItems] = await Promise.all([
+      merchantOrderViews(req.user._id),
+      // Only orders this merchant may claim (its area/zone/citywide rule and products) — same pool as /orders/status/unassigned
+      claimableOrdersFilter(req.user).then((filter) => Order.countDocuments(filter)),
+      lowStockListings([req.user._id])
+    ]);
+    const stages = countStages(views);
+    const today = sumViews(viewsDelivered(views, todayStart, tomorrow));
+    const yesterday = sumViews(viewsDelivered(views, yesterdayStart, todayStart));
+    const allTime = sumViews(views);
+
+    res.json({
+      summary: {
+        todaysOrders: views.filter((v) => v.createdAt >= todayStart && v.createdAt < tomorrow && v.stage !== 'cancelled').length,
+        newOrders: stages.new,
+        processingOrders: stages.processing,
+        unassignedOrders,
+        lowStockItems,
+        lowStockThreshold: LOW_STOCK_THRESHOLD,
+        totalOrders: views.length,
+        deliveredOrders: stages.delivered,
+        successRate: successRate(stages)
+      },
+      today,
+      yesterday,
+      allTime,
+      changes: { todaysEarnings: changePct(today.earnings, yesterday.earnings) },
+      recentOrders: views.slice(0, 5).map(recentView)
+    });
+  } catch (error) {
+    console.error('Merchant dashboard error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * @route   GET /api/analytics/merchant-summary
+ * @desc    Merchant analytics: orders by stage, last 6 IST months of delivered orders and earnings,
+ *          this vs previous IST calendar month.
+ * @access  Merchant
+ */
+router.get('/merchant-summary', verifyToken, requireMerchant, async (req, res) => {
+  try {
+    const now = new Date();
+    const views = await merchantOrderViews(req.user._id);
+    const stages = countStages(views);
+    const allTime = sumViews(views);
+    const monthly = monthlyViews(views, 6, now);
+    const thisMonth = monthly[monthly.length - 1];
+    const lastMonth = monthly[monthly.length - 2];
+    const best = monthly.reduce((max, m) => (m.earnings > (max?.earnings ?? 0) ? m : max), null);
+
+    res.json({
+      summary: {
+        totalOrders: views.length,
+        ...stages,
+        collected: allTime.collected,
+        earnings: allTime.earnings,
+        dueToPlatform: allTime.dueToPlatform
+      },
+      monthly,
+      insights: {
+        averageOrderValue: allTime.orders > 0 ? round2(allTime.collected / allTime.orders) : 0,
+        successRate: successRate(stages),
+        bestMonth: best ? best.month : null,
+        bestMonthEarnings: best ? best.earnings : 0,
+        thisMonth,
+        lastMonth,
+        growthRate: changePct(thisMonth.earnings, lastMonth.earnings)
+      },
+      recentOrders: views.slice(0, 20).map(recentView)
+    });
+  } catch (error) {
+    console.error('Merchant summary error:', error);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 

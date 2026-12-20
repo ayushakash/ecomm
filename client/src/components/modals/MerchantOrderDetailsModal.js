@@ -9,6 +9,7 @@ import {
   CurrencyRupeeIcon,
   ClipboardDocumentListIcon
 } from '@heroicons/react/24/outline';
+import { formatRupees } from '../../utils/money';
 
 const MerchantOrderDetailsModal = ({ show, onHide, order }) => {
   const [activeTab, setActiveTab] = useState('details');
@@ -136,13 +137,13 @@ const MerchantOrderDetailsModal = ({ show, onHide, order }) => {
               <div className="bg-green-50 p-4 rounded-xl border border-green-200">
                 <div className="text-xs text-green-600 font-medium mb-1">COD to Collect</div>
                 <div className="text-lg font-bold text-green-700">
-                  ₹{order.merchantPayout?.codCollectionAmount?.toLocaleString() || order.totalAmount?.toLocaleString()}
+                  {formatRupees(order.merchantPayout?.codCollectionAmount ?? order.totalAmount)}
                 </div>
               </div>
               <div className="bg-purple-50 p-4 rounded-xl border border-purple-200">
                 <div className="text-xs text-purple-600 font-medium mb-1">Your Payout</div>
                 <div className="text-lg font-bold text-purple-700">
-                  ₹{order.merchantPayout?.netPayout?.toLocaleString() || itemsTotal.toLocaleString()}
+                  {formatRupees(order.merchantPayout?.netPayout ?? itemsTotal)}
                 </div>
               </div>
               <div className="bg-orange-50 p-4 rounded-xl border border-orange-200">
@@ -156,13 +157,13 @@ const MerchantOrderDetailsModal = ({ show, onHide, order }) => {
               <div className="bg-green-50 p-3 rounded-xl border border-green-200">
                 <div className="text-xs text-green-600 font-medium">COD to Collect</div>
                 <div className="text-lg font-bold text-green-700">
-                  ₹{order.merchantPayout?.codCollectionAmount?.toLocaleString() || order.totalAmount?.toLocaleString()}
+                  {formatRupees(order.merchantPayout?.codCollectionAmount ?? order.totalAmount)}
                 </div>
               </div>
               <div className="bg-purple-50 p-3 rounded-xl border border-purple-200">
                 <div className="text-xs text-purple-600 font-medium">Your Payout</div>
                 <div className="text-lg font-bold text-purple-700">
-                  ₹{order.merchantPayout?.netPayout?.toLocaleString() || itemsTotal.toLocaleString()}
+                  {formatRupees(order.merchantPayout?.netPayout ?? itemsTotal)}
                 </div>
               </div>
             </div>
@@ -239,10 +240,10 @@ const MerchantOrderDetailsModal = ({ show, onHide, order }) => {
                     </div>
                     <div className="flex justify-between items-center text-sm">
                       <span className="text-gray-600">
-                        {item.quantity} x ₹{item.unitPrice?.toLocaleString()}
+                        {item.quantity} x {formatRupees(item.unitPrice)}
                       </span>
                       <span className="font-semibold text-gray-900">
-                        ₹{((item.unitPrice || 0) * (item.quantity || 0)).toLocaleString()}
+                        {formatRupees(item.totalPrice ?? (item.unitPrice || 0) * (item.quantity || 0))}
                       </span>
                     </div>
                   </div>
@@ -274,10 +275,10 @@ const MerchantOrderDetailsModal = ({ show, onHide, order }) => {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right text-gray-700">
-                          ₹{item.unitPrice?.toLocaleString()}
+                          {formatRupees(item.unitPrice)}
                         </td>
                         <td className="px-4 py-3 text-right font-semibold text-gray-900">
-                          ₹{((item.unitPrice || 0) * (item.quantity || 0)).toLocaleString()}
+                          {formatRupees(item.totalPrice ?? (item.unitPrice || 0) * (item.quantity || 0))}
                         </td>
                         <td className="px-4 py-3 text-center">
                           <span className={`px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(item.itemStatus)}`}>
@@ -306,42 +307,42 @@ const MerchantOrderDetailsModal = ({ show, onHide, order }) => {
                     <>
                       <div className="flex justify-between text-gray-700">
                         <span>Items Subtotal:</span>
-                        <span className="font-medium">₹{order.merchantPayout.itemizedBill.subtotal?.toLocaleString()}</span>
+                        <span className="font-medium">{formatRupees(order.merchantPayout.itemizedBill.subtotal)}</span>
                       </div>
                       <div className="flex justify-between text-gray-700">
                         <span>Delivery Charge:</span>
-                        <span className="font-medium">₹{order.merchantPayout.itemizedBill.deliveryCharge?.toLocaleString()}</span>
+                        <span className="font-medium">{formatRupees(order.merchantPayout.itemizedBill.deliveryCharge)}</span>
                       </div>
                       <div className="flex justify-between text-gray-700">
                         <span>Platform Fee:</span>
-                        <span className="font-medium">₹{order.merchantPayout.itemizedBill.platformFee?.toLocaleString()}</span>
+                        <span className="font-medium">{formatRupees(order.merchantPayout.itemizedBill.platformFee)}</span>
                       </div>
                       <div className="flex justify-between text-gray-700">
                         <span>Tax (GST):</span>
-                        <span className="font-medium">₹{order.merchantPayout.itemizedBill.tax?.toLocaleString()}</span>
+                        <span className="font-medium">{formatRupees(order.merchantPayout.itemizedBill.tax)}</span>
                       </div>
                     </>
                   )}
                   {order.merchantPayout.platformPromoShare > 0 && (
                     <div className="flex justify-between text-gray-700">
                       <span>App Discount (paid by platform):</span>
-                      <span className="font-medium">−₹{order.merchantPayout.platformPromoShare.toLocaleString()}</span>
+                      <span className="font-medium">−{formatRupees(order.merchantPayout.platformPromoShare)}</span>
                     </div>
                   )}
                   <div className="border-t-2 border-green-300 pt-2 mt-2">
                     <div className="flex justify-between text-base font-bold text-green-700">
                       <span>COD to Collect:</span>
-                      <span>₹{order.merchantPayout.codCollectionAmount?.toLocaleString()}</span>
+                      <span>{formatRupees(order.merchantPayout.codCollectionAmount)}</span>
                     </div>
                   </div>
                   <div className="flex justify-between text-orange-700 pt-1">
                     <span>You Owe Platform:</span>
-                    <span className="font-semibold">₹{order.merchantPayout.amountOwePlatform?.toLocaleString()}</span>
+                    <span className="font-semibold">{formatRupees(order.merchantPayout.amountOwePlatform)}</span>
                   </div>
                   <div className="bg-green-100 -mx-4 -mb-4 mt-3 p-4 rounded-b-xl">
                     <div className="flex justify-between text-lg font-bold text-green-800">
                       <span>Your Net Payout:</span>
-                      <span>₹{order.merchantPayout.netPayout?.toLocaleString()}</span>
+                      <span>{formatRupees(order.merchantPayout.netPayout)}</span>
                     </div>
                   </div>
                 </div>
@@ -392,7 +393,7 @@ const MerchantOrderDetailsModal = ({ show, onHide, order }) => {
             <div className="text-sm text-gray-600 text-center sm:text-left">
               {order.paymentMethod?.toUpperCase() === 'COD' && (
                 <span className="bg-yellow-100 text-yellow-800 px-2 py-1 rounded text-xs font-medium">
-                  Collect ₹{order.merchantPayout?.codCollectionAmount?.toLocaleString() || order.totalAmount?.toLocaleString()} on delivery
+                  Collect {formatRupees(order.merchantPayout?.codCollectionAmount ?? order.totalAmount)} on delivery
                 </span>
               )}
             </div>

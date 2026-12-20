@@ -56,7 +56,6 @@ async function apiSetGSTMode(adminToken, gstMode) {
     .send({
       gstMode,
       splitGSTEnabled: true,
-      priceDisplayMode: 'admin',
       platformFeeRate: 0.0236,
       deliveryConfig: { type: 'fixed', fixedCharge: 0 },
       minimumOrderValue: 100,

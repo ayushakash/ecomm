@@ -101,13 +101,6 @@ const AppSettingsSchema = new mongoose.Schema({
     }
   },
 
-  // Display Configuration
-  priceDisplayMode: {
-    type: String,
-    enum: ['admin', 'merchant', 'lowest'], // admin: show admin price, merchant: show merchant price, lowest: show lowest available price
-    default: 'admin'
-  },
-
   // GST Display Configuration (platform-wide)
   gstDisplayMode: {
     type: String,
@@ -259,6 +252,12 @@ const AppSettingsSchema = new mongoose.Schema({
     min: 0
   },
 
+  // Platform's UPI payee for partners' weekly dues (shown to merchants)
+  settlementUpi: {
+    upiId: { type: String, default: '', trim: true },
+    payeeName: { type: String, default: '', trim: true }
+  },
+
   // Updated timestamp
   updatedAt: {
     type: Date,
@@ -279,12 +278,36 @@ AppSettingsSchema.statics.getSettings = async function() {
   return settings;
 };
 
+AppSettingsSchema.pre('validate', function(next) {
+  const split = this.deliveryFeeSplit || {};
+  if ((Number(split.merchantPercent) || 0) + (Number(split.platformPercent) || 0) !== 100) {
+    this.invalidate('deliveryFeeSplit', 'Delivery fee split percentages must sum to 100%');
+  }
+  next();
+});
+
+const META_PATHS = new Set(['_id', '__v', 'updatedAt', 'updatedBy']);
+
+/** { a: { b: 1, c: [2] } } → { 'a.b': 1, 'a.c': [2] } — arrays and non-plain values are leaves. */
+function toPaths(obj, prefix = '', out = {}) {
+  for (const [key, value] of Object.entries(obj)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype) {
+      toPaths(value, path, out);
+    } else {
+      out[path] = value;
+    }
+  }
+  return out;
+}
+
+// Partial update: only the given leaf fields change (a nested object never resets its siblings to defaults)
 AppSettingsSchema.statics.updateSettings = async function(updates, updatedBy) {
   let settings = await this.findOne();
-  if (!settings) {
-    settings = new this(updates);
-  } else {
-    Object.assign(settings, updates);
+  if (!settings) settings = new this();
+  for (const [path, value] of Object.entries(toPaths(updates))) {
+    if (META_PATHS.has(path)) continue;
+    if (this.schema.path(path) || this.schema.pathType(path) === 'nested') settings.set(path, value);
   }
   settings.updatedBy = updatedBy;
   settings.updatedAt = new Date();

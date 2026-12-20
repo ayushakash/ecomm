@@ -51,7 +51,9 @@
     "delivery": "डिलीवरी चार्ज",
     "platformFee": "प्लेटफ़ॉर्म फ़ीस",
     "free": "फ्री",
-    "appFirstOrder": "🎉 ऐप का पहला ऑर्डर"
+    "appFirstOrder": "🎉 ऐप का पहला ऑर्डर",
+    "gstRate": "GST ({{rate}}%)",
+    "cancelled": "रद्द"
   },
   "lifecycle": {
     "order_created": "ऑर्डर हो गया",
@@ -100,14 +102,16 @@
     }
   },
   "invoice": {
-    "title": "GST टैक्स बिल",
+    "title": "टैक्स इनवॉइस",
     "printError": "प्रिंट नहीं खुल पाया",
     "shareUnavailable": "इस फ़ोन पर शेयर नहीं हो सकता",
     "dialogTitle": "बिल #{{number}}",
     "pdfError": "बिल की PDF नहीं बन पाई",
     "webNotice": "बिल का प्रीव्यू ऐप में दिखता है। यहां देखने के लिए प्रिंट दबाएं।",
     "print": "प्रिंट",
-    "share": "PDF शेयर करें"
+    "share": "PDF शेयर करें",
+    "billOfSupply": "बिल ऑफ़ सप्लाई",
+    "sampleTitle": "सैंपल इनवॉइस"
   },
   "detail": {
     "title": "ऑर्डर की जानकारी",
@@ -120,14 +124,14 @@
     "cancelKeep": "नहीं, ऑर्डर रखें",
     "cancelYes": "हां, रद्द करें",
     "placedOn": "{{date}} को ऑर्डर किया",
-    "viewInvoice": "GST बिल देखें",
+    "viewInvoice": "बिल देखें",
     "status": "ऑर्डर की स्थिति",
     "itemsInOrder_one": "इस ऑर्डर में {{count}} आइटम",
     "itemsInOrder_other": "इस ऑर्डर में {{count}} आइटम",
     "unknownProduct": "अनजान प्रोडक्ट",
     "bill": "बिल की जानकारी",
     "totalAmount": "कुल रकम",
-    "viewShareInvoice": "GST बिल देखें / शेयर करें",
+    "viewShareInvoice": "बिल देखें / शेयर करें",
     "address": "डिलीवरी का पता",
     "payment": "भुगतान",
     "activity": "ऑर्डर की गतिविधि",
@@ -137,5 +141,38 @@
     "callUnavailable": "अभी कॉल सपोर्ट उपलब्ध नहीं है",
     "cancelling": "रद्द हो रहा है...",
     "cancelNote": "ध्यान दें: डिलीवर हो चुके ऑर्डर रद्द नहीं हो सकते"
+  },
+  "invoiceDoc": {
+    "taxInvoice": "टैक्स इनवॉइस",
+    "billOfSupply": "बिल ऑफ़ सप्लाई",
+    "cancelled": "रद्द",
+    "cancelledNote": "यह ऑर्डर रद्द हो गया है। कोई भुगतान नहीं करना है।",
+    "sampleNote": "सैंपल — सिर्फ़ झलक। ऑर्डर नंबर और अंतिम राशि ऑर्डर देने पर तय होगी।",
+    "sampleNumber": "ऑर्डर देने पर मिलेगा",
+    "seller": "विक्रेता",
+    "phone": "फ़ोन",
+    "number": "इनवॉइस / ऑर्डर नंबर",
+    "date": "तारीख",
+    "payment": "भुगतान",
+    "placeOfSupply": "सप्लाई का स्थान",
+    "billTo": "बिल किसके नाम",
+    "fulfilledBy": "सामान देने वाले",
+    "item": "सामान",
+    "qty": "मात्रा",
+    "rate": "दर",
+    "amount": "राशि",
+    "taxSummary": "टैक्स सारांश",
+    "taxableValue": "कर योग्य मूल्य",
+    "totalGst": "कुल GST",
+    "goodsTotal": "सामान का कुल",
+    "delivery": "डिलीवरी शुल्क",
+    "platformFee": "प्लेटफ़ॉर्म शुल्क",
+    "platformFeeGst": "प्लेटफ़ॉर्म शुल्क पर GST @ {{rate}}%",
+    "appFirstOrder": "ऐप पहला-ऑर्डर छूट",
+    "totalPayable": "कुल देय राशि",
+    "amountInWords": "राशि शब्दों में",
+    "noGstCharged": "इस बिल पर कोई GST नहीं लिया गया है।",
+    "codNote": "कैश ऑन डिलीवरी: ऑर्डर मिलने पर यह राशि दें।",
+    "computerGenerated": "यह कंप्यूटर से बना बिल है, इस पर हस्ताक्षर की ज़रूरत नहीं।"
   }
 }

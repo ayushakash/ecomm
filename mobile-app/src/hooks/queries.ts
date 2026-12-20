@@ -103,7 +103,8 @@ export const useCartTotals = ({ addressId, customerArea }: { addressId?: string 
   );
   return useQuery({
     queryKey: queryKeys.cartTotals(items, addressId, user?._id, areaId),
-    queryFn: () => orderAPI.calculateCartTotals(items, customerArea ?? null, addressId ?? null, areaId ?? null),
+    // A saved address prices by its own area; the browsing area only applies before an address is chosen
+    queryFn: () => orderAPI.calculateCartTotals(items, customerArea ?? null, addressId ?? null, addressId ? null : areaId ?? null),
     enabled: items.length > 0,
     placeholderData: keepPreviousData,
   });

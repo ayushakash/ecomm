@@ -12,6 +12,7 @@ const STYLES = {
   failed: ['Failed ✗', 'bg-red-100 text-red-800'],
   no_phone: ['No phone', 'bg-gray-100 text-gray-500'],
   opted_out: ['Opted out', 'bg-red-100 text-red-700'],
+  bad_amount: ['Check amount', 'bg-red-100 text-red-800'],
 };
 
 /** Status chip shared by the send list and the history list. */

@@ -5,6 +5,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { Icon, Skeleton, Text } from '../../../components/ui';
 import { colors, radii, spacing } from '../../../theme';
 import type { AppOffer, CartTotals } from '../../../types/models';
+import { formatRupees, round2 } from '../../../utils/invoice';
 import { formatPrice } from '../../../utils/pricing';
 
 interface FreeDeliveryInfo {
@@ -20,16 +21,18 @@ interface FreeDeliveryInfo {
 /** Web Cart/Checkout: `breakdown.deliveryConfig.type === 'threshold'` drives the FREE badge and the "add ₹X more" hint. */
 function getFreeDeliveryInfo(totals: CartTotals): FreeDeliveryInfo {
   const config = totals.breakdown?.deliveryConfig;
+  // Server rule: the threshold applies to what the customer pays for the goods (GST included in every mode)
+  const goods = totals.gstBreakdown?.mode === 'exclusive' ? round2(totals.subtotal + totals.tax) : totals.subtotal;
   if (!config || typeof config !== 'object' || !('type' in config) || config.type !== 'threshold') {
     return { isFree: false, remaining: 0, progress: null, threshold: 0 };
   }
   const rawThreshold = 'freeDeliveryThreshold' in config ? config.freeDeliveryThreshold : 0;
   const threshold = typeof rawThreshold === 'number' ? rawThreshold : 0;
-  const isFree = totals.subtotal >= threshold;
+  const isFree = goods >= threshold;
   return {
     isFree,
-    remaining: isFree ? 0 : threshold - totals.subtotal,
-    progress: threshold > 0 ? Math.min(1, totals.subtotal / threshold) : null,
+    remaining: isFree ? 0 : round2(threshold - goods),
+    progress: threshold > 0 ? Math.min(1, goods / threshold) : null,
     threshold,
   };
 }
@@ -120,11 +123,14 @@ export function BillSummary({ totals, updating, fallbackSubtotal, itemCount, req
     );
   }
 
-  // Server breakdown has no gstDisplayMode today; kept for web parity (undefined ⇒ breakdown shown).
+  // Same rule as web Cart/Checkout: GST added on top (exclusive) is always shown; GST already inside the prices
+  // (inclusive) is hidden in 'no-display' unless a GST invoice is wanted, with a "GST included" note instead.
   const gstDisplayMode = totals.breakdown?.gstDisplayMode;
-  const showGst = (gstDisplayMode !== 'no-display' || requireGSTBill) && totals.tax > 0;
+  const gstMode = totals.gstBreakdown?.mode;
+  const hideIncludedGst = gstMode === 'inclusive' && gstDisplayMode === 'no-display' && !requireGSTBill;
+  const showGst = gstMode !== 'no-gst' && totals.tax > 0 && !hideIncludedGst;
   const delivery = getFreeDeliveryInfo(totals);
-  const halfGst = totals.tax / 2;
+  const cgst = round2(totals.tax / 2);
   const appDiscount = totals.appFirstOrderDiscount ?? 0;
   const appOfferRemaining =
     appDiscount === 0 && appOffer?.eligible && totals.subtotal < appOffer.minSubtotal
@@ -139,8 +145,8 @@ export function BillSummary({ totals, updating, fallbackSubtotal, itemCount, req
         <View style={styles.gstBlock}>
           {!!totals.subtotalBeforeGST && <Row muted label={t('bill.baseAmount')} value={formatPrice(totals.subtotalBeforeGST)} />}
           <Row muted label={totals.gstBreakdown?.mode === 'exclusive' ? t('bill.gst') : t('bill.gstIncluded')} value={formatPrice(totals.tax)} />
-          <Row muted label="   CGST" value={`₹${halfGst.toFixed(2)}`} />
-          <Row muted label="   SGST" value={`₹${halfGst.toFixed(2)}`} />
+          <Row muted label="   CGST" value={formatRupees(cgst)} />
+          <Row muted label="   SGST" value={formatRupees(round2(totals.tax - cgst))} />
         </View>
       )}
 
@@ -180,7 +186,7 @@ export function BillSummary({ totals, updating, fallbackSubtotal, itemCount, req
         </View>
       </View>
 
-      {gstDisplayMode === 'no-display' && !requireGSTBill && (
+      {hideIncludedGst && totals.tax > 0 && (
         <View style={styles.hint}>
           <Icon name="information-circle-outline" size={14} color="textMuted" />
           <Text variant="caption" color="textMuted" style={styles.flex}>

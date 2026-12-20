@@ -91,6 +91,8 @@ const AdminOrders = lazy(() => import('./pages/admin/Orders'));
 const AdminAnalytics = lazy(() => import('./pages/admin/Analytics'));
 const AdminSettings = lazy(() => import('./pages/admin/Settings'));
 const AdminEarnings = lazy(() => import('./pages/admin/Earnings'));
+const AdminSettlements = lazy(() => import('./pages/admin/Settlements'));
+const AdminCommissionSettings = lazy(() => import('./pages/admin/CommissionSettings'));
 const AdminCalculatorLeads = lazy(() => import('./pages/admin/CalculatorLeads'));
 const AdminAreaRequests = lazy(() => import('./pages/admin/AreaRequests'));
 const AdminAreas = lazy(() => import('./pages/admin/Areas'));
@@ -196,6 +198,8 @@ function AppRoutes() {
           <Route path="users" element={<AdminUsers />} />
           <Route path="analytics" element={<AdminAnalytics />} />
           <Route path="earnings" element={<AdminEarnings />} />
+          <Route path="settlements" element={<AdminSettlements />} />
+          <Route path="commission-settings" element={<AdminCommissionSettings />} />
           <Route path="merchants" element={<AdminMerchants />} />
           <Route path="merchants/:merchantId/products" element={<AdminMerchantProducts />} />
           <Route path="products" element={<AdminProducts />} />

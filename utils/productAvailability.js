@@ -10,9 +10,11 @@ const { materialGroupFor } = require('./areaRouting');
 // and the sitemap so search engines are never sent to a "Product not available" page.
 //
 // With a delivery area, only partners that can serve it count: same zone as the area
-// (the routing fallback) or citywide (no areaId), not waitlisted, supplying the product's
+// (the routing fallback) or citywide (no areaId, city Ranchi), not waitlisted, supplying the product's
 // material group; and the product must not be marked unavailable for that area.
 const ACTIVE = { activeStatus: { $in: ['approved', 'active'] }, isActive: true };
+// A partner with no areaId serves all of Ranchi only when it is in Ranchi (legacy out-of-city merchants never do)
+const CITYWIDE_RANCHI = { areaId: null, city: /^\s*ranchi\s*$/i };
 
 const availabilityFilter = (merchantIds) => ({
   merchantId: { $in: merchantIds },
@@ -47,7 +49,7 @@ async function availableProductIds({ areaId = null, merchantIds = null, productI
   }
 
   const zoneAreaIds = await Area.find({ zone: area.zone, isActive: true }).distinct('_id');
-  const servesArea = { waitlist: { $ne: true }, $or: [{ areaId: { $in: zoneAreaIds } }, { areaId: null }] };
+  const servesArea = { waitlist: { $ne: true }, $or: [{ areaId: { $in: zoneAreaIds } }, CITYWIDE_RANCHI] };
   const stockedByGroup = {};
   for (const group of MATERIAL_GROUPS) {
     const ids = await Merchant.find({ $and: [base, servesArea, groupFilter(group)] }).distinct('_id');

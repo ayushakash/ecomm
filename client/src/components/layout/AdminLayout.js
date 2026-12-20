@@ -16,7 +16,9 @@ import {
   ChatBubbleLeftRightIcon,
   ChatBubbleOvalLeftEllipsisIcon,
   MapPinIcon,
-  MapIcon
+  MapIcon,
+  BanknotesIcon,
+  ReceiptPercentIcon
 } from '@heroicons/react/24/outline';
 import ResponsiveDashboardLayout from './ResponsiveDashboardLayout';
 import { whatsappChatAPI } from '../../services/api';
@@ -34,10 +36,12 @@ const AdminLayout = () => {
     { name: 'Dashboard', shortName: 'Home', href: '/admin', icon: HomeIcon, group: 'Overview', mobileTab: true },
     { name: 'Analytics', href: '/admin/analytics', icon: ChartBarIcon, group: 'Overview' },
     { name: 'Earnings', href: '/admin/earnings', icon: CurrencyRupeeIcon, group: 'Overview' },
+    { name: 'Settlements', href: '/admin/settlements', icon: BanknotesIcon, group: 'Overview' },
     { name: 'Orders', href: '/admin/orders', icon: ClipboardDocumentListIcon, group: 'Operations', mobileTab: true },
     { name: 'Products', shortName: 'Stock', href: '/admin/products', icon: CubeIcon, group: 'Operations', mobileTab: true },
     { name: 'Merchants', href: '/admin/merchants', icon: BuildingStorefrontIcon, group: 'Operations' },
     { name: 'Areas & Zones', shortName: 'Zones', href: '/admin/areas', icon: MapIcon, group: 'Operations' },
+    { name: 'Commission & Billing', shortName: 'Commission', href: '/admin/commission-settings', icon: ReceiptPercentIcon, group: 'Operations' },
     { name: 'Professionals', shortName: 'Pros', href: '/admin/professionals', icon: WrenchScrewdriverIcon, group: 'Operations' },
     { name: 'Users', href: '/admin/users', icon: UsersIcon, group: 'Customers' },
     { name: 'WhatsApp Chat', shortName: 'Chat', href: '/admin/whatsapp-chat', icon: ChatBubbleOvalLeftEllipsisIcon, badge: unread, group: 'Customers', mobileTab: true },

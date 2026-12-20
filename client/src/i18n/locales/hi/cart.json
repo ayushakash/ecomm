@@ -14,7 +14,8 @@
     "quantity": "मात्रा — टैप करके लिखें",
     "typeHint": "मात्रा लिखें",
     "bulkApplied": "थोक रेट {{qty}}+ · ₹{{off}}/{{unit}} कम",
-    "nextTier": "{{count}} और जोड़ें, {{price}}/{{unit}} पाएं"
+    "nextTier": "{{count}} और जोड़ें, {{price}}/{{unit}} पाएं",
+    "priceChanged": "{{name}} की कीमत बदली: ₹{{from}} → ₹{{to}}"
   },
   "continueShopping": "और खरीदारी करें",
   "summary": {
@@ -27,7 +28,9 @@
     "free": "फ्री",
     "platformFee": "प्लेटफ़ॉर्म फ़ीस",
     "total": "कुल",
-    "updatingPrices": "कीमत अपडेट हो रही है..."
+    "updatingPrices": "कीमत अपडेट हो रही है...",
+    "addForFreeDelivery": "फ्री डिलीवरी के लिए ₹{{amount}} और जोड़ें",
+    "appFirstOrder": "ऐप के पहले ऑर्डर पर छूट"
   },
   "loginRequired": {
     "title": "लॉग इन ज़रूरी है",

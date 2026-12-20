@@ -142,6 +142,26 @@ const merchantSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  // Payment details for weekly settlements (platform pays here when it owes the partner).
+  // select:false — only the settlement routes read them (+upiId …), never public merchant listings.
+  upiId: {
+    type: String,
+    trim: true,
+    default: '',
+    select: false,
+    match: [/^$|^[\w.-]{2,256}@[a-zA-Z]{2,64}$/, 'Please enter a valid UPI ID (name@bank)']
+  },
+  payoutUpiName: {
+    type: String,
+    trim: true,
+    default: '',
+    select: false
+  },
+  bankAccount: {
+    holderName: { type: String, trim: true, default: '', select: false },
+    number: { type: String, trim: true, default: '', select: false, match: [/^$|^\d{9,18}$/, 'Bank account number must be 9-18 digits'] },
+    ifsc: { type: String, trim: true, uppercase: true, default: '', select: false, match: [/^$|^[A-Z]{4}0[A-Z0-9]{6}$/, 'Please enter a valid IFSC'] }
+  },
   // Location and GPS coordinates
   location: {
     type: { type: String, enum: ['Point'], default: 'Point' },

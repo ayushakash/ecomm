@@ -28,6 +28,11 @@
     "toast": {
       "cancelled": "ऑर्डर रद्द हो गया",
       "cancelFailed": "ऑर्डर रद्द नहीं हो पाया"
+    },
+    "pager": {
+      "prev": "नए",
+      "next": "पुराने",
+      "page": "पेज {{page}} / {{pages}}"
     }
   },
   "eta": {
@@ -54,7 +59,7 @@
   "price": {
     "title": "कीमत का ब्योरा",
     "taxable": "टैक्स योग्य रकम (बेस)",
-    "gst": "GST (18%)",
+    "gst": "GST",
     "subtotalIncGst": "सब-टोटल (GST सहित)",
     "subtotal": "सब-टोटल",
     "tax": "टैक्स",
@@ -99,7 +104,7 @@
     "loadError": "ऑर्डर लोड नहीं हुआ: {{message}}",
     "notFound": "ऑर्डर नहीं मिला",
     "placedOn": "{{date}} को ऑर्डर किया",
-    "itemLine": "{{quantity}} x ₹{{price}} प्रति {{unit}}",
+    "itemLine": "{{quantity}} x {{price}} प्रति {{unit}}",
     "summary": "ऑर्डर का सारांश",
     "shipping": "डिलीवरी की जानकारी",
     "name": "नाम",
@@ -117,24 +122,9 @@
     "instructions": "निर्देश:",
     "itemsCount": "ऑर्डर के सामान ({{count}})",
     "gst": {
-      "enterEmail": "कृपया ईमेल डालें",
-      "enterWhatsapp": "कृपया WhatsApp नंबर डालें",
-      "sentEmail": "GST बिल {{email}} पर भेज दिया",
-      "sentWhatsapp": "GST बिल WhatsApp पर भेज दिया: {{number}}",
-      "sendFailed": "GST बिल नहीं भेजा जा सका",
       "requested": "ग्राहक ने GST बिल माँगा है",
-      "actions": "GST बिल",
       "preview": "GST बिल देखें",
-      "sendManually": "GST बिल खुद भेजें",
-      "viaEmail": "ईमेल से भेजें",
-      "viaWhatsapp": "WhatsApp से भेजें",
-      "sending": "भेज रहे हैं...",
-      "send": "भेजें",
-      "default": "डिफ़ॉल्ट: {{value}}",
-      "noEmail": "ईमेल नहीं है",
-      "noPhone": "फ़ोन नहीं है",
-      "noteLabel": "ध्यान दें:",
-      "note": "GST बिल बनाकर दिए गए ईमेल या WhatsApp नंबर पर भेजा जाएगा। भेजने से पहले जानकारी ठीक से जाँच लें।"
+      "previewBill": "बिल देखें"
     }
   },
   "lifecycle": {

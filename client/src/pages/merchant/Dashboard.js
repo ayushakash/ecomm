@@ -1,58 +1,61 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { 
-  CubeIcon, 
-  ShoppingCartIcon,
+import {
   CurrencyRupeeIcon,
-  ChartBarIcon,
   ClockIcon,
   CheckCircleIcon,
   ExclamationTriangleIcon
 } from '@heroicons/react/24/outline';
 import { orderAPI } from '../../services/api';
+import { rupees } from '../../utils/finance';
+
+const STAGE_LABEL = { new: 'New', processing: 'Processing', delivered: 'Delivered', cancelled: 'Cancelled' };
 
 const MerchantDashboard = () => {
-  const { data: dashboard, refetch } = useQuery({
+  const { data: dashboard } = useQuery({
     queryKey: ['merchant-dashboard'],
     queryFn: () => orderAPI.getMerchantDashboard(),
     refetchInterval: 30000 // Auto-refresh every 30 seconds
   });
 
-  // Today's critical metrics for immediate attention
+  const summary = dashboard?.summary || {};
+  const earningsChange = dashboard?.changes?.todaysEarnings;
+
+  // Today's critical metrics for immediate attention (India time; earnings = what you keep after Chardeevari's share)
   const criticalStats = [
     {
-      name: "Today's Revenue",
-      value: `₹${(dashboard?.summary?.todaysRevenue || 0).toLocaleString()}`,
+      name: "Today's Earnings",
+      value: rupees(dashboard?.today?.earnings),
       icon: CurrencyRupeeIcon,
       color: 'bg-green-500',
-      subtitle: `${dashboard?.summary?.todaysOrders || 0} orders today`,
-      change: '+5%',
+      subtitle: `${dashboard?.today?.orders || 0} delivered today · cash ${rupees(dashboard?.today?.collected)}`,
+      change: earningsChange == null ? null : `${earningsChange > 0 ? '+' : ''}${earningsChange}% vs yesterday`,
       isToday: true
     },
     {
       name: '🔥 New Orders Available',
-      value: dashboard?.summary?.unassignedOrders || 0,
+      value: summary.unassignedOrders || 0,
       icon: ExclamationTriangleIcon,
       color: 'bg-orange-500',
       subtitle: 'Click to accept & earn',
-      urgent: (dashboard?.summary?.unassignedOrders || 0) > 0,
+      urgent: (summary.unassignedOrders || 0) > 0,
       actionable: true
     },
     {
-      name: '⏳ Processing Orders',
-      value: dashboard?.summary?.processingOrders || 0,
+      name: '⏳ Orders in Progress',
+      value: (summary.newOrders || 0) + (summary.processingOrders || 0),
       icon: ClockIcon,
       color: 'bg-blue-500',
-      subtitle: 'Need to be delivered',
-      urgent: (dashboard?.summary?.processingOrders || 0) > 0,
+      subtitle: `${summary.newOrders || 0} to accept · ${summary.processingOrders || 0} to deliver`,
+      urgent: (summary.newOrders || 0) + (summary.processingOrders || 0) > 0,
       actionable: true
     },
     {
-      name: '✅ Completed Today',
-      value: dashboard?.summary?.completedToday || 0,
+      name: '✅ Orders Placed Today',
+      value: summary.todaysOrders || 0,
       icon: CheckCircleIcon,
       color: 'bg-purple-500',
-      subtitle: 'Great job!',
+      subtitle: 'With your items, not cancelled',
       isToday: true
     }
   ];
@@ -60,21 +63,21 @@ const MerchantDashboard = () => {
   // Quick overview stats (non-urgent)
   const overviewStats = [
     {
-      name: 'Total Revenue',
-      value: `₹${(dashboard?.summary?.totalRevenue || 0).toLocaleString()}`,
-      subtitle: 'All time earnings',
+      name: 'Total Earnings',
+      value: rupees(dashboard?.allTime?.earnings),
+      subtitle: `All delivered orders · cash collected ${rupees(dashboard?.allTime?.collected)}`,
       color: 'bg-green-100 text-green-800'
     },
     {
-      name: 'Total Orders',
-      value: dashboard?.summary?.totalOrders || 0,
-      subtitle: 'Orders completed',
+      name: 'Delivered Orders',
+      value: summary.deliveredOrders || 0,
+      subtitle: `of ${summary.totalOrders || 0} orders with your items`,
       color: 'bg-blue-100 text-blue-800'
     },
     {
       name: 'Success Rate',
-      value: `${dashboard?.summary?.successRate || 0}%`,
-      subtitle: 'Orders delivered',
+      value: summary.successRate == null ? '—' : `${summary.successRate}%`,
+      subtitle: 'Delivered ÷ (delivered + cancelled) orders',
       color: 'bg-purple-100 text-purple-800'
     }
   ];
@@ -83,26 +86,26 @@ const MerchantDashboard = () => {
   const actionItems = [
     {
       title: "New Orders Available",
-      count: dashboard?.summary?.unassignedOrders || 0,
+      count: summary.unassignedOrders || 0,
       description: "Accept these orders to start earning",
       action: "View & Accept",
       link: "/merchant/orders?tab=new",
-      urgent: (dashboard?.summary?.unassignedOrders || 0) > 0,
+      urgent: (summary.unassignedOrders || 0) > 0,
       color: "border-orange-200 bg-orange-50"
     },
     {
       title: "Orders to Deliver",
-      count: dashboard?.summary?.processingOrders || 0,
-      description: "Mark these as delivered when completed",
+      count: (summary.newOrders || 0) + (summary.processingOrders || 0),
+      description: "Accept, then mark delivered when completed",
       action: "Mark Delivered",
       link: "/merchant/orders?tab=my",
-      urgent: (dashboard?.summary?.processingOrders || 0) > 0,
+      urgent: (summary.newOrders || 0) + (summary.processingOrders || 0) > 0,
       color: "border-blue-200 bg-blue-50"
     },
     {
       title: "Low Stock Items",
-      count: dashboard?.summary?.lowStockItems || 0,
-      description: "Update stock to avoid missing orders",
+      count: summary.lowStockItems || 0,
+      description: `Your listings (each size counted) with under ${summary.lowStockThreshold || 10} in stock`,
       action: "Update Stock",
       link: "/merchant/products",
       color: "border-yellow-200 bg-yellow-50"
@@ -143,7 +146,9 @@ const MerchantDashboard = () => {
                 </div>
                 <div className="text-right">
                   {stat.change && (
-                    <div className="text-xs bg-green-100 text-green-800 px-2 py-1 rounded mb-1">
+                    <div className={`text-xs px-2 py-1 rounded mb-1 ${
+                      stat.change.startsWith('-') ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'
+                    }`}>
                       {stat.change}
                     </div>
                   )}
@@ -230,13 +235,14 @@ const MerchantDashboard = () => {
                   <p className="text-sm text-gray-600">{order.customerName}</p>
                 </div>
                 <div className="text-right">
-                  <p className="font-bold text-gray-900">₹{order.totalAmount?.toLocaleString()}</p>
+                  <p className="font-bold text-gray-900">{rupees(order.amount)}</p>
                   <span className={`text-xs px-2 py-1 rounded-full ${
-                    order.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
-                    order.status === 'processing' ? 'bg-blue-100 text-blue-800' :
+                    order.stage === 'new' ? 'bg-yellow-100 text-yellow-800' :
+                    order.stage === 'processing' ? 'bg-blue-100 text-blue-800' :
+                    order.stage === 'cancelled' ? 'bg-red-100 text-red-800' :
                     'bg-green-100 text-green-800'
                   }`}>
-                    {order.status}
+                    {STAGE_LABEL[order.stage]}
                   </span>
                 </div>
               </div>

@@ -1,10 +1,11 @@
 /**
  * Order display helpers shared by OrdersScreen and OrderDetailScreen.
  * Ports the inline logic of client/src/pages/orders/OrderHistory.js, OrderDetail.js
- * and components/modals/GSTInvoicePreview.js.
+ * and the web bill (client/src/utils/invoice.js).
  */
 import type { BadgeTone, IconName } from '../../../components/ui';
 import i18n from '../../../i18n';
+import { buildInvoice } from '../../../utils/invoice';
 import type {
   Order,
   OrderDeliveryAddress,
@@ -56,7 +57,8 @@ export const getItemProduct = (item: OrderItem): { id: string | null; image: str
   return { id: typeof ref === 'string' ? ref : null, image: null };
 };
 
-export const getItemLineTotal = (item: OrderItem): number => (item.unitPrice || 0) * (item.quantity || 0);
+/** Stored line total (server-rounded), falling back to qty × unit price for very old orders. */
+export const getItemLineTotal = (item: OrderItem): number => item.totalPrice ?? (item.unitPrice || 0) * (item.quantity || 0);
 
 export const paymentMethodLabel = (method: Order['paymentMethod'] | undefined): string =>
   i18n.t(method === 'cod' || !method ? 'orders:payment.cod' : method === 'online' ? 'orders:payment.online' : 'orders:payment.bank');
@@ -134,39 +136,24 @@ export interface BillLine {
 }
 
 /**
- * Exclusive GST mode stores a pre-GST subtotal (total = subtotal + tax + delivery + fee, utils/pricingUtils.js);
- * inclusive / no-gst store a GST-inclusive subtotal (the web's assumption). Orders don't persist the mode.
+ * Price breakdown with the same figures as the bill (utils/invoice.buildInvoice from the stored order):
+ * taxable value and rate-wise GST only when the order carries GST, then delivery, platform fee and promo.
  */
-export const isGstExclusive = (order: Order): boolean =>
-  (order.tax || 0) > 0 &&
-  Math.abs(
-    (order.subtotal || 0) + (order.tax || 0) + (order.deliveryCharge || 0) + (order.platformFee || 0) -
-      (order.appFirstOrderDiscount || 0) - (order.totalAmount || 0),
-  ) < 1;
-
-/** Price breakdown from stored order totals (server applied GST; never recomputed). CGST/SGST = tax / 2 each, as GSTInvoicePreview does. */
 export const getBillBreakdown = (order: Order): { lines: BillLine[]; total: number } => {
-  const subtotal = order.subtotal || 0;
-  const tax = order.tax || 0;
-  const delivery = order.deliveryCharge || 0;
-  const fee = order.platformFee || 0;
-  const total = order.totalAmount || 0;
-  const exclusive = isGstExclusive(order);
+  const bill = buildInvoice(order);
+  if (bill.cancelled) return { lines: [{ label: i18n.t('orders:bill.cancelled'), value: 0 }], total: 0 };
   const lines: BillLine[] = [];
-  if (exclusive) {
-    lines.push({ label: i18n.t('orders:bill.itemTotal'), value: subtotal });
+  if (bill.goodsGst > 0) {
+    lines.push({ label: i18n.t('orders:bill.taxable'), value: bill.goodsTaxable });
+    for (const r of bill.taxSummary) lines.push({ label: i18n.t('orders:bill.gstRate', { rate: r.rate }), value: r.gst });
+    lines.push({ label: i18n.t('orders:bill.subtotalInclGst'), value: bill.goodsTotal, emphasis: true });
   } else {
-    lines.push({ label: i18n.t('orders:bill.taxable'), value: order.subtotalBeforeGST ?? subtotal - tax });
+    lines.push({ label: i18n.t('orders:bill.itemTotal'), value: bill.goodsTotal });
   }
-  if (tax > 0) {
-    lines.push({ label: 'CGST', value: tax / 2 }, { label: 'SGST', value: tax / 2 });
-  }
-  if (!exclusive) lines.push({ label: i18n.t('orders:bill.subtotalInclGst'), value: subtotal, emphasis: true });
-  lines.push({ label: i18n.t('orders:bill.delivery'), value: delivery, free: true });
-  if (fee > 0) lines.push({ label: i18n.t('orders:bill.platformFee'), value: fee });
-  const appDiscount = order.appFirstOrderDiscount || 0;
-  if (appDiscount > 0) lines.push({ label: i18n.t('orders:bill.appFirstOrder'), value: appDiscount, discount: true });
-  return { lines, total };
+  lines.push({ label: i18n.t('orders:bill.delivery'), value: bill.delivery, free: true });
+  if (bill.platformFeeTotal > 0) lines.push({ label: i18n.t('orders:bill.platformFee'), value: bill.platformFeeTotal });
+  if (bill.discount > 0) lines.push({ label: i18n.t('orders:bill.appFirstOrder'), value: bill.discount, discount: true });
+  return { lines, total: bill.grandTotal };
 };
 
 /** Title key: orders:lifecycle.<eventType>. */
@@ -197,27 +184,4 @@ export const getLifecycleMeta = (event: OrderLifecycleEvent): { icon: IconName; 
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
       .join(' '),
   };
-};
-
-/** Indian-system number to words (GSTInvoicePreview numberToWords). */
-export const numberToWords = (num: number): string => {
-  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
-  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-  const teens = ['Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
-  if (num === 0) return 'Zero';
-  const belowThousand = (n: number): string => {
-    if (n === 0) return '';
-    if (n < 10) return ones[n];
-    if (n < 20) return teens[n - 10];
-    if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 !== 0 ? ` ${ones[n % 10]}` : '');
-    return `${ones[Math.floor(n / 100)]} Hundred${n % 100 !== 0 ? ` ${belowThousand(n % 100)}` : ''}`;
-  };
-  if (num < 1000) return belowThousand(num);
-  if (num < 100000) {
-    return `${belowThousand(Math.floor(num / 1000))} Thousand${num % 1000 !== 0 ? ` ${belowThousand(num % 1000)}` : ''}`;
-  }
-  if (num < 10000000) {
-    return `${belowThousand(Math.floor(num / 100000))} Lakh${num % 100000 !== 0 ? ` ${numberToWords(num % 100000)}` : ''}`;
-  }
-  return `${belowThousand(Math.floor(num / 10000000))} Crore${num % 10000000 !== 0 ? ` ${numberToWords(num % 10000000)}` : ''}`;
 };

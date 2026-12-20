@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ShoppingCartIcon, PlusIcon, MinusIcon } from '@heroicons/react/24/solid';
-import { productAPI } from '../../services/api';
+import { productAPI, settingsAPI } from '../../services/api';
 import { useLocation } from '../../contexts/LocationContext';
 import { useCart } from '../../contexts/CartContext';
 import { toast } from 'react-hot-toast';
@@ -55,6 +55,16 @@ const ProductDetail = () => {
     queryKey: ['product', id, areaId],
     queryFn: () => productAPI.getById(id, areaId)
   });
+  // GST wording follows the store's pricing mode: 'no-gst' ⇒ no GST claim; 'inclusive' ⇒ prices include GST;
+  // 'exclusive' ⇒ GST is added at checkout. Unknown (settings loading) ⇒ neutral wording.
+  const { data: publicSettings } = useQuery({
+    queryKey: ['public-settings'],
+    queryFn: () => settingsAPI.getPublic(),
+    staleTime: 10 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  });
+  const gstMode = publicSettings?.gstMode;
+  const gstKey = gstMode === 'inclusive' ? 'inclGst' : gstMode === 'exclusive' ? 'plusGst' : 'plain';
 
   const hasVariants = product?.variants && product.variants.length > 0;
 
@@ -159,7 +169,7 @@ const ProductDetail = () => {
     );
   }
 
-  // SEO copy uses the admin price exactly as shown below (incl. GST).
+  // SEO copy uses the admin price exactly as shown below, with the GST wording of the current pricing mode.
   const rawCategory = categoryNameOf(product);
   const categoryName = rawCategory ? rawCategory.charAt(0).toUpperCase() + rawCategory.slice(1) : 'Building material';
   const categoryLanding = landingForCategory(rawCategory);
@@ -170,7 +180,8 @@ const ProductDetail = () => {
     ? [`${product.name} Price in Ranchi – ${shownPrice}`, `${product.name} – ${shownPrice}, Ranchi`]
         .find((s, i, all) => s.length <= 45 || i === all.length - 1)
     : `${product.name} Price in Ranchi`;
-  const productDescription = `${product.name}${shownPrice ? ` at ${shownPrice} (incl. GST)` : ''} in Ranchi. 60-min delivery near Kadru, Harmu, Ashok Nagar, Doranda. Cash on delivery.`;
+  const gstSuffix = { inclGst: ' (incl. GST)', plusGst: ' + GST', plain: '' }[gstKey];
+  const productDescription = `${product.name}${shownPrice ? ` at ${shownPrice}${gstSuffix}` : ''} in Ranchi. 60-min delivery near Kadru, Harmu, Ashok Nagar, Doranda. Cash on delivery.`;
   const productKeywords = `${product.name} price Ranchi, ${product.name} rate Ranchi, ${categoryName} price Ranchi, ${categoryName} dealer Ranchi, ${categoryName} home delivery Ranchi`;
   // Same trail in the visible breadcrumb and the BreadcrumbList schema.
   const categoryCrumb = categoryLanding
@@ -460,7 +471,7 @@ const ProductDetail = () => {
                 {t('detail.badges.payOnDelivery')}
               </span>
               <span className="inline-flex items-center bg-amber-50 text-amber-700 px-2.5 py-1 rounded-full">
-                {t('detail.badges.genuine')}
+                {t(gstMode === 'inclusive' || gstMode === 'exclusive' ? 'detail.badges.genuineGst' : 'detail.badges.genuine')}
               </span>
             </div>
 
@@ -663,7 +674,7 @@ const ProductDetail = () => {
         </div>
 
         <div className="mt-4 lg:mt-8 grid grid-cols-1 lg:grid-cols-2 gap-3 lg:gap-12">
-          {/* Size → price table (admin variant prices, incl. GST) */}
+          {/* Size → price table (prices as shown to customers in the current GST mode) */}
           {priceRows.length > 0 && (
             <section className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 lg:p-6">
               <h2 className="text-lg font-bold text-gray-900">{t('detail.priceTable.heading', { name: product.name })}</h2>
@@ -671,7 +682,7 @@ const ProductDetail = () => {
                 <thead>
                   <tr className="text-left text-gray-500 border-b border-gray-200">
                     <th scope="col" className="py-2 pr-4 font-semibold">{t('detail.priceTable.size')}</th>
-                    <th scope="col" className="py-2 font-semibold">{t('detail.priceTable.price')}</th>
+                    <th scope="col" className="py-2 font-semibold">{t(`detail.priceTable.price_${gstKey}`)}</th>
                   </tr>
                 </thead>
                 <tbody>

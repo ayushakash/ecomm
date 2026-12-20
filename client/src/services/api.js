@@ -190,16 +190,16 @@ export const orderAPI = {
   createOrder: (orderData) => api.post('/api/orders', orderData),
   calculateCartTotals: (items, customerArea, addressId, areaId) => api.post('/api/orders/calculate-cart-totals', { items, customerArea, addressId, ...(areaId ? { areaId } : {}) }).then(res => res.data),
   getOrders: (params) => api.get('/api/orders', { params }).then(res => res.data),
-  getOrder: (id) => api.get(`/api/orders/${id}`),
+  getOrder: (id) => api.get(`/api/orders/${id}`).then(res => res.data.order),
   updateOrderStatus: (id, status, note) => api.put(`/api/orders/${id}/status`, { status, note }),
   updateOrderItemStatus: (orderId, itemId, status, note) => api.put(`/api/orders/${orderId}/items/${itemId}/status`, { status, note }),
   bulkUpdateOrderItemsStatus: (orderId, itemIds, status, note = '') => api.put(`/api/orders/${orderId}/items/bulk-status`, { itemIds, status, note }),
   cancelOrder: (id) => api.put(`/api/orders/${id}/cancel`),
   adminCancelOrder: (id) => api.put(`/api/orders/admin/${id}/cancel`),
-  getAnalytics: () => api.get('/api/orders/analytics/summary').then(res => res.data),
-  getAdminDashboard: () => api.get('/api/orders/admin/dashboard').then(res => res.data),
-  getMerchantDashboard: () => api.get('/api/orders/merchant/dashboard').then(res => res.data),
-  getMerchantAnalytics: () => api.get('/api/orders/merchant/analytics/summary').then(res => res.data),
+  getAdminDashboard: () => api.get('/api/analytics/admin-dashboard').then(res => res.data),
+  getMerchantDashboard: () => api.get('/api/analytics/merchant-dashboard').then(res => res.data),
+  getMerchantAnalytics: () => api.get('/api/analytics/merchant-summary').then(res => res.data),
+  adminUndoDelivery: (orderId, itemId, reason) => api.put(`/api/orders/admin/${orderId}/items/${itemId}/undo-delivery`, { reason }).then(res => res.data),
   assignItem: (orderId, itemId) =>api.put(`/api/orders/${orderId}/items/${itemId}/assign`),
   bulkAssignItems: (orderId, itemIds) => api.put(`/api/orders/${orderId}/items/bulk-assign`, { itemIds }),
   autoAssignItem: (orderId, itemId, merchantId) =>api.put(`/api/orders/${orderId}/assign-merchant`, { itemId, merchantId }),
@@ -207,6 +207,27 @@ export const orderAPI = {
   respondToOrder: (orderId, itemId, action) =>api.post('/api/orders/respond', { orderId, itemId, action }).then(res => res.data),
   rejectItem: (orderId, itemId) =>api.post(`/api/orders/${orderId}/items/${itemId}/reject`),
   getOrderLifecycle: (orderId) => api.get(`/api/orders/${orderId}/lifecycle`).then(res => res.data)
+};
+
+// Platform earnings (admin) — dates are inclusive IST days 'YYYY-MM-DD'
+export const earningsAPI = {
+  getSummary: () => api.get('/api/platform-earnings/summary').then(res => res.data.summary),
+  getReport: (params) => api.get('/api/platform-earnings', { params }).then(res => res.data)
+};
+
+// Merchant COD settlements. Merchants get their own data; admins pass merchantId.
+export const settlementAPI = {
+  getSummary: (params) => api.get('/api/settlements/summary', { params }).then(res => res.data),
+  getStatement: (params) => api.get('/api/settlements/statement', { params }).then(res => res.data),
+  getDues: (params) => api.get('/api/settlements/dues', { params }).then(res => res.data),
+  list: (params) => api.get('/api/settlements', { params }).then(res => res.data.settlements),
+  get: (id) => api.get(`/api/settlements/${id}`).then(res => res.data),
+  create: (data) => api.post('/api/settlements', data).then(res => res.data.settlement),
+  pay: (id, data) => api.put(`/api/settlements/${id}/pay`, data).then(res => res.data.settlement),
+  cancel: (id, reason) => api.put(`/api/settlements/${id}/cancel`, { reason }).then(res => res.data.settlement),
+  savePaymentDetails: (details) => api.put('/api/settlements/payment-details', details).then(res => res.data.paymentDetails),
+  saveMerchantPaymentDetails: (merchantId, details) =>
+    api.put(`/api/settlements/merchants/${merchantId}/payment-details`, details).then(res => res.data.paymentDetails)
 };
 
 export const abandonedCartAPI = {

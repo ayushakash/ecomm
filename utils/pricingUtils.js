@@ -1,6 +1,86 @@
 const AppSettings = require('../models/AppSettings');
 const MerchantProduct = require('../models/MerchantProduct');
 const mongoose = require('mongoose');
+const { round2 } = require('./money');
+
+/** GST charged on the platform fee (service) when applyGSTOnPlatformFee is on. */
+const PLATFORM_FEE_GST_RATE = 18;
+/** Display-only GST rate shown on no-gst bills (isDummyGST). */
+const DUMMY_GST_RATE = 5;
+/** Lowest unit price a bulk tier can bring a line to. */
+const MIN_UNIT_PRICE = 0.01;
+
+/**
+ * Pricing basis used everywhere (server, payouts, bills):
+ *  - The customer always pays the admin selling price (product/variant price, else city, else area override),
+ *    less the product's bulk tier. The price is entered on the product's own basis: ex-GST for gstType
+ *    'exclusive', GST-inclusive for 'inclusive', GST-exempt for 'no-gst'.
+ *  - unitBase = that price ex-GST; lineBase = unitBase × qty. Line GST (gstAmount) is computed once per line:
+ *    lineBase × rate, or for a GST-inclusive entered price, entered price × qty − lineBase (so 7 × ₹150 incl. GST
+ *    stays ₹1,050). Every mode charges lineBase + gstAmount for the goods (no-gst: lineBase).
+ *  - Shown unit price: GST-inclusive in gstMode 'inclusive', ex-GST otherwise. The shown line total is lineBase
+ *    (+ gstAmount in inclusive mode), so in inclusive mode it can differ from unit × qty by paise.
+ *  - Merchant costs (merchantUnitPrice on order items) are always ex-GST.
+ */
+
+/** Effective GST rate (%) of a product: 0 for GST-exempt products; never invents a rate. */
+function effectiveGstRate(product) {
+  if (!product || product.gstType === 'no-gst') return 0;
+  const rate = Number(product.gstRate);
+  return Number.isFinite(rate) && rate > 0 ? rate : 0;
+}
+
+/**
+ * Ex-GST base and GST of one priced/stored line.
+ * @param {{ totalPrice: number, gstRate?: number, gstAmount?: number }} item - shown line total, effective rate and
+ *   the line GST fixed at pricing (older orders without gstAmount: derived from the total and rate)
+ * @param {'no-gst'|'inclusive'|'exclusive'} gstMode - mode the line was priced in
+ * @returns {{ base: number, gst: number }} gst is added on top in exclusive mode and contained in totalPrice in inclusive mode
+ */
+function lineTax(item, gstMode) {
+  const total = round2(item.totalPrice);
+  if (gstMode !== 'exclusive' && gstMode !== 'inclusive') return { base: total, gst: 0 };
+  if (item.gstAmount != null) {
+    const gst = round2(item.gstAmount);
+    return { base: gstMode === 'inclusive' ? round2(total - gst) : total, gst };
+  }
+  const rate = (Number(item.gstRate) || 0) / 100;
+  if (gstMode === 'exclusive') return { base: total, gst: round2(total * rate) };
+  const base = round2(total / (1 + rate));
+  return { base, gst: round2(total - base) };
+}
+
+/**
+ * Line's ex-GST unit price from a stored/priced order line.
+ * @param {{ unitPrice: number, gstRate?: number }} item
+ * @param {string} gstMode - mode the line was priced in
+ */
+function lineUnitBase(item, gstMode) {
+  const unit = Number(item.unitPrice) || 0;
+  if (gstMode !== 'inclusive') return unit;
+  return round2(unit / (1 + (Number(item.gstRate) || 0) / 100));
+}
+
+/**
+ * Ex-GST merchant cost per unit for an order line, from the merchant's raw price (MerchantProduct price or
+ * size price, entered on the product's own price basis). Capped at the line's ex-GST unit price so the platform
+ * cut is never negative. Use at placement (estimate) and when locking the cost on assign/claim.
+ * @param {number} rawMerchantPrice
+ * @param {{ unitPrice: number, gstRate?: number, gstType?: string }} item - order line (effective gstRate)
+ * @param {string} gstMode - mode the line was priced in (order.gstBreakdown.mode)
+ * @returns {number|null} null when no usable merchant price
+ */
+function merchantUnitCost(rawMerchantPrice, item, gstMode) {
+  const raw = Number(rawMerchantPrice);
+  if (!Number.isFinite(raw) || raw <= 0) return null;
+  const rate = (Number(item.gstRate) || 0) / 100;
+  const cost = item.gstType === 'inclusive' ? raw / (1 + rate) : raw;
+  return round2(Math.min(cost, lineUnitBase(item, gstMode)));
+}
+
+function pricingError(message, code) {
+  return Object.assign(new Error(message), { status: 400, code });
+}
 
 /**
  * Calculate order totals with consistent pricing logic
@@ -10,441 +90,273 @@ class PricingCalculator {
     this.settings = settings;
   }
 
+  get gstMode() {
+    return this.settings.gstMode || 'no-gst';
+  }
+
   /**
    * Calculate delivery charges based on configuration
+   * @param {number} goodsTotal - what the customer pays for the goods (GST included when charged)
    */
-  calculateDeliveryCharges(subtotal, totalWeight = 0, distance = 0) {
+  calculateDeliveryCharges(goodsTotal, totalWeight = 0, distance = 0) {
     const config = this.settings.deliveryConfig;
-    
+
     switch (config.type) {
       case 'fixed':
         return config.fixedCharge;
-        
+
       case 'threshold':
-        return subtotal >= config.freeDeliveryThreshold ? 0 : config.chargeForBelowThreshold;
-        
+        return goodsTotal >= config.freeDeliveryThreshold ? 0 : config.chargeForBelowThreshold;
+
       case 'distance':
         if (distance <= config.baseDistance) return 0;
-        return (distance - config.baseDistance) * config.perKmRate;
-        
+        return round2((distance - config.baseDistance) * config.perKmRate);
+
       case 'weight':
         if (totalWeight <= config.freeWeightLimit) return 0;
-        return (totalWeight - config.freeWeightLimit) * config.perKgRate;
-        
+        return round2((totalWeight - config.freeWeightLimit) * config.perKgRate);
+
       default:
         return config.chargeForBelowThreshold;
     }
   }
 
   /**
-   * Calculate GST amount and breakdown for a product
-   * @param {number} price - The product price
-   * @param {number} gstRate - GST rate percentage (0, 5, 12, 18, 28)
-   * @param {string} gstType - 'inclusive', 'exclusive', or 'no-gst'
-   * @returns {object} - { basePrice, gstAmount, finalPrice }
+   * Platform fee before GST on an ex-GST goods value
    */
-  calculateProductGST(price, gstRate = 18, gstType = 'exclusive') {
-    const rate = gstRate / 100;
+  calculatePlatformFee(goodsValueExGst) {
+    return round2(goodsValueExGst * (this.settings.platformFeeRate || 0));
+  }
 
-    if (gstType === 'no-gst') {
-      return {
-        basePrice: price,
-        gstAmount: 0,
-        finalPrice: price
-      };
+  /**
+   * Converts a price entered on the product's basis (see top of file) to the shown basis for the current mode.
+   * @returns {(price:number) => number}
+   */
+  displayConverter(product) {
+    const rate = effectiveGstRate(product) / 100;
+    const inclusiveEntered = product.gstType === 'inclusive' && rate > 0;
+    if (this.gstMode === 'inclusive') {
+      return inclusiveEntered || rate === 0 ? (p) => round2(p) : (p) => round2(p * (1 + rate));
+    }
+    return inclusiveEntered ? (p) => round2(p / (1 + rate)) : (p) => round2(p);
+  }
+
+  /** Admin list price of the product (or size) before area/bulk: size price, else product price; city price overrides. */
+  listPrice(product, variantLabel = null, cityId = null) {
+    let price = product.price;
+    if (product.variants?.length) {
+      const variant = product.variants.find(v => v.label === variantLabel);
+      price = variant ? variant.price : price;
+    }
+    if (cityId && product.cityPricing?.length) {
+      const cityPrice = product.cityPricing.find(cp => String(cp.cityId) === String(cityId) && cp.isAvailable);
+      if (cityPrice) price = cityPrice.price;
+    }
+    return price;
+  }
+
+  /**
+   * Price one cart line server-side — the single source of truth for cart preview and order creation.
+   * @param {Object} opts
+   * @param {Object} opts.product - Product (doc or lean)
+   * @param {string|null} [opts.variantLabel] - required for products with sizes
+   * @param {number} opts.quantity
+   * @param {number} [opts.tierQty] - combined quantity of the product across lines (bulk tiers); defaults to quantity
+   * @param {any} [opts.areaId] - resolved pricing area
+   * @param {any} [opts.cityId]
+   * @returns {{ unitPrice:number, totalPrice:number, listUnitPrice:number, bulkDiscountPerUnit:number,
+   *   unitBase:number, lineBase:number, gstAmount:number, gstRate:number, gstType:string, variantLabel:(string|null) }}
+   * @throws Error with status 400 for an unknown/missing size or an unpriced product
+   */
+  priceCartLine({ product, variantLabel = null, quantity, tierQty = quantity, areaId = null, cityId = null }) {
+    const hasSizes = product.variants?.length > 0;
+    const label = hasSizes ? variantLabel || null : null;
+    if (hasSizes && !product.variants.some(v => v.label === label)) {
+      throw pricingError(
+        label ? `${product.name}: size "${label}" is not available` : `${product.name}: please choose a size`,
+        'INVALID_VARIANT'
+      );
     }
 
-    if (gstType === 'inclusive') {
-      // Price includes GST, extract base price and GST
-      const basePrice = price / (1 + rate);
-      const gstAmount = price - basePrice;
-      return {
-        basePrice: Math.round(basePrice * 100) / 100,
-        gstAmount: Math.round(gstAmount * 100) / 100,
-        finalPrice: price
-      };
+    const list = resolveAreaPrice(product, areaId, label, this.listPrice(product, label, cityId));
+    if (!(Number(list) > 0)) throw pricingError(`${product.name} is not available right now`, 'UNPRICED');
+
+    const entered = applyBulkTier(product, list, tierQty, label).unitPrice;
+    const rate = effectiveGstRate(product);
+    const inclusiveEntered = product.gstType === 'inclusive' && rate > 0;
+    const toDisplay = this.displayConverter(product);
+    const unitPrice = toDisplay(entered);
+    const listUnitPrice = toDisplay(list);
+    const qty = Number(quantity) || 0;
+
+    const unitBase = inclusiveEntered ? round2(entered / (1 + rate / 100)) : round2(entered);
+    const lineBase = round2(unitBase * qty);
+    let gstAmount = 0;
+    if (this.gstMode !== 'no-gst' && rate > 0) {
+      gstAmount = inclusiveEntered ? round2(round2(entered * qty) - lineBase) : round2(lineBase * rate / 100);
     }
 
-    // gstType === 'exclusive'
-    // GST is added on top of the base price
-    const gstAmount = price * rate;
-    const finalPrice = price + gstAmount;
     return {
-      basePrice: price,
-      gstAmount: Math.round(gstAmount * 100) / 100,
-      finalPrice: Math.round(finalPrice * 100) / 100
+      unitPrice,
+      totalPrice: this.gstMode === 'inclusive' ? round2(lineBase + gstAmount) : lineBase,
+      listUnitPrice,
+      bulkDiscountPerUnit: round2(Math.max(0, listUnitPrice - unitPrice)),
+      unitBase,
+      lineBase,
+      gstAmount,
+      gstRate: rate,
+      gstType: product.gstType || 'exclusive',
+      variantLabel: label
     };
   }
 
   /**
-   * Calculate tax amount (legacy method for backward compatibility)
+   * The pricing parameters an order is placed with; store as order.pricingSnapshot so later recalculations
+   * (recalculateOrderTotals) use them, never today's settings.
    */
-  calculateTax(subtotal) {
-    return Math.round(subtotal * this.settings.taxRate * 100) / 100;
-  }
-
-  /**
-   * Calculate platform fee (if applicable)
-   */
-  calculatePlatformFee(subtotal) {
-    return Math.round(subtotal * this.settings.platformFeeRate * 100) / 100;
-  }
-
-  /**
-   * Calculate split GST between merchant and platform portions
-   * @param {number} customerPrice - Final price customer pays per unit
-   * @param {number} merchantBasePrice - Merchant's base cost per unit
-   * @param {number} gstRate - GST rate percentage (e.g., 18)
-   * @param {string} gstMode - 'no-gst' | 'inclusive' | 'exclusive'
-   * @returns {object} { merchantGST, platformGST, totalGST, isDummyGST, merchantBase, platformBase, finalPrice }
-   */
-  calculateSplitGST(customerPrice, merchantBasePrice, gstRate, gstMode) {
-    const rate = gstRate / 100;
-    const platformCommission = customerPrice - merchantBasePrice;
-
-    if (gstMode === 'no-gst') {
-      // Show dummy GST for professional invoice appearance
-      // Use 5% as dummy rate for display purposes
-      const dummyRate = 0.05;
-      const dummyBase = customerPrice / (1 + dummyRate);
-      const dummyGST = customerPrice - dummyBase;
-
-      return {
-        merchantGST: 0,
-        platformGST: 0,
-        totalGST: 0,
-        dummyGST: Math.round(dummyGST * 100) / 100,
-        isDummyGST: true,
-        merchantBase: merchantBasePrice,
-        platformBase: platformCommission,
-        finalPrice: customerPrice
-      };
-    }
-
-    if (gstMode === 'inclusive') {
-      // Extract GST from prices (GST already included in prices)
-      const merchantBase = merchantBasePrice / (1 + rate);
-      const merchantGST = merchantBasePrice - merchantBase;
-      const platformBase = platformCommission / (1 + rate);
-      const platformGST = platformCommission - platformBase;
-      const totalGST = merchantGST + platformGST;
-
-      return {
-        merchantGST: Math.round(merchantGST * 100) / 100,
-        platformGST: Math.round(platformGST * 100) / 100,
-        totalGST: Math.round(totalGST * 100) / 100,
-        dummyGST: 0,
-        isDummyGST: false,
-        merchantBase: Math.round(merchantBase * 100) / 100,
-        platformBase: Math.round(platformBase * 100) / 100,
-        finalPrice: customerPrice
-      };
-    }
-
-    // gstMode === 'exclusive'
-    // Add GST on top of base prices
-    const merchantGST = merchantBasePrice * rate;
-    const platformGST = platformCommission * rate;
-    const totalGST = merchantGST + platformGST;
-    const finalPrice = customerPrice + totalGST;
-
+  pricingSnapshot() {
+    const s = this.settings;
+    const plain = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
     return {
-      merchantGST: Math.round(merchantGST * 100) / 100,
-      platformGST: Math.round(platformGST * 100) / 100,
-      totalGST: Math.round(totalGST * 100) / 100,
-      dummyGST: 0,
-      isDummyGST: false,
-      merchantBase: merchantBasePrice,
-      platformBase: platformCommission,
-      finalPrice: Math.round(finalPrice * 100) / 100
+      gstMode: this.gstMode,
+      platformFeeRate: Number(s.platformFeeRate) || 0,
+      applyGSTOnPlatformFee: s.applyGSTOnPlatformFee !== false,
+      deliveryConfig: plain(s.deliveryConfig),
+      deliveryFeeSplit: plain(s.deliveryFeeSplit) || { merchantPercent: 100, platformPercent: 0 },
+      minimumOrderValue: Number(s.minimumOrderValue) || 0,
+      commissionModel: s.commissionModel || 'markup'
     };
   }
 
   /**
-   * Calculate complete order totals with split GST handling
+   * Complete order totals from priced lines.
+   * @param {Array<{ totalPrice: number, quantity: number, gstRate?: number, gstAmount?: number,
+   *   merchantUnitPrice?: number, weight?: number }>} items - lines from priceCartLine (or stored order items)
+   * @param {{ distance?: number }} [customerData]
    */
   calculateOrderTotals(items, customerData = {}) {
-    const gstMode = this.settings.gstMode || 'no-gst';
-    const splitGSTEnabled = this.settings.splitGSTEnabled !== false;
+    const gstMode = this.gstMode;
+    const pilot = this.settings.commissionModel === 'pilot';
     const deliveryFeeSplit = this.settings.deliveryFeeSplit || { merchantPercent: 100, platformPercent: 0 };
     const applyGSTOnPlatformFee = this.settings.applyGSTOnPlatformFee !== false;
 
     let subtotal = 0;
+    let subtotalBeforeGST = 0;
+    let totalGST = 0;
+    let merchantGST = 0;
+    let dummyGST = 0;
     let totalWeight = 0;
-    let totalMerchantGST = 0;
-    let totalPlatformGST = 0;
-    let totalDummyGST = 0;
-    let merchantSubtotal = 0;
-    let platformCommissionSubtotal = 0;
 
-    // Calculate per-item with split GST
     for (const item of items) {
-      const customerPrice = item.price || 0; // What customer pays per unit
-      const merchantPrice = item.merchantPrice || (customerPrice * 0.8); // Merchant base cost
-      const gstRate = item.gstRate !== undefined ? item.gstRate : 18;
-      const quantity = item.quantity || 0;
+      const quantity = Number(item.quantity) || 0;
+      const lineTotal = round2(item.totalPrice);
+      const rate = Number(item.gstRate) || 0;
+      const { base, gst } = lineTax(item, gstMode);
 
-      if (splitGSTEnabled) {
-        // Use split GST calculation
-        const splitGST = this.calculateSplitGST(
-          customerPrice,
-          merchantPrice,
-          gstRate,
-          gstMode
-        );
-
-        // Subtotal = what customer pays (includes GST in inclusive mode, excludes in exclusive mode)
-        // splitGST contains the extracted base amounts and GST breakdown
-        subtotal += customerPrice * quantity;
-        merchantSubtotal += splitGST.merchantBase * quantity;
-        platformCommissionSubtotal += splitGST.platformBase * quantity;
-        totalMerchantGST += splitGST.merchantGST * quantity;
-        totalPlatformGST += splitGST.platformGST * quantity;
-        totalDummyGST += splitGST.dummyGST * quantity;
-      } else {
-        // Legacy: single GST calculation (for backward compatibility if needed)
-        subtotal += customerPrice * quantity;
-        merchantSubtotal += merchantPrice * quantity;
-        platformCommissionSubtotal += (customerPrice - merchantPrice) * quantity;
-      }
-
-      totalWeight += (item.weight || 0) * quantity;
+      subtotal += lineTotal;
+      subtotalBeforeGST += base;
+      totalGST += gst;
+      // Seller's GST: all of it under the pilot model (or cost unknown), else GST on the merchant's cost
+      const cost = item.merchantUnitPrice == null ? NaN : Number(item.merchantUnitPrice);
+      merchantGST += pilot || !(cost >= 0)
+        ? gst
+        : Math.min(gst, round2(round2(cost * quantity) * rate / 100));
+      if (gstMode === 'no-gst') dummyGST += round2(lineTotal - lineTotal / (1 + DUMMY_GST_RATE / 100));
+      totalWeight += (Number(item.weight) || 0) * quantity;
     }
 
-    // Calculate delivery charges
-    const deliveryCharges = this.calculateDeliveryCharges(
-      subtotal,
-      totalWeight,
-      customerData.distance || 0
-    );
+    subtotal = round2(subtotal);
+    subtotalBeforeGST = round2(subtotalBeforeGST);
+    totalGST = round2(totalGST);
+    merchantGST = round2(merchantGST);
+    const platformGST = round2(totalGST - merchantGST);
 
-    // Split delivery charges between merchant and platform
-    const merchantDeliveryShare = Math.round(deliveryCharges * (deliveryFeeSplit.merchantPercent / 100) * 100) / 100;
-    const platformDeliveryShare = Math.round(deliveryCharges * (deliveryFeeSplit.platformPercent / 100) * 100) / 100;
+    // What the customer pays for the goods — the base for free delivery and the minimum order in every mode
+    const goodsTotal = round2(gstMode === 'exclusive' ? subtotal + totalGST : subtotal);
 
-    // Calculate platform fee
-    const platformFeeBase = this.calculatePlatformFee(subtotal);
-    let platformFeeGST = 0;
-    if (applyGSTOnPlatformFee && gstMode === 'exclusive') {
-      // Apply 18% GST on platform fee in exclusive mode
-      platformFeeGST = Math.round(platformFeeBase * 0.18 * 100) / 100;
-    }
-    const platformFeeTotal = platformFeeBase + platformFeeGST;
+    const deliveryCharges = round2(this.calculateDeliveryCharges(goodsTotal, totalWeight, customerData.distance || 0));
+    const merchantDeliveryShare = round2(deliveryCharges * (Number(deliveryFeeSplit.merchantPercent) || 0) / 100);
+    const platformDeliveryShare = round2(deliveryCharges - merchantDeliveryShare);
 
-    // Calculate total GST
-    const totalGST = totalMerchantGST + totalPlatformGST;
-    const isDummyGST = gstMode === 'no-gst';
+    const platformFeeBase = this.calculatePlatformFee(subtotalBeforeGST);
+    const platformFeeGST = applyGSTOnPlatformFee && gstMode !== 'no-gst'
+      ? round2(platformFeeBase * PLATFORM_FEE_GST_RATE / 100)
+      : 0;
+    const platformFeeTotal = round2(platformFeeBase + platformFeeGST);
 
-    // Calculate total amount customer pays
-    // In no-gst mode: subtotal (base prices) + delivery + platform fee (GST is dummy/for display only)
-    // In inclusive mode: subtotal (GST-inclusive prices) + delivery + platform fee (GST already in subtotal)
-    // In exclusive mode: subtotal (base prices) + GST + delivery + platform fee
-    let totalAmount;
-    if (gstMode === 'exclusive') {
-      // In exclusive mode, add GST on top of base prices
-      totalAmount = subtotal + totalGST + deliveryCharges + platformFeeTotal;
-    } else if (gstMode === 'inclusive') {
-      // In inclusive mode, subtotal already includes GST (don't add again)
-      totalAmount = subtotal + deliveryCharges + platformFeeTotal;
-    } else {
-      // no-gst mode: no GST charged
-      totalAmount = subtotal + deliveryCharges + platformFeeTotal;
-    }
-
-    console.log("🔍 Split GST Calculation:", {
-      gstMode,
-      subtotal: Math.round(subtotal * 100) / 100,
-      merchantGST: Math.round(totalMerchantGST * 100) / 100,
-      platformGST: Math.round(totalPlatformGST * 100) / 100,
-      totalGST: Math.round(totalGST * 100) / 100,
-      isDummyGST,
-      deliveryCharges: Math.round(deliveryCharges * 100) / 100,
-      platformFee: Math.round(platformFeeTotal * 100) / 100,
-      totalAmount: Math.round(totalAmount * 100) / 100
-    });
+    const totalAmount = round2(goodsTotal + deliveryCharges + platformFeeTotal);
+    const minimumOrderValue = this.settings.minimumOrderValue || 0;
 
     return {
-      subtotal: Math.round(subtotal * 100) / 100,
-      subtotalBeforeGST: Math.round((merchantSubtotal + platformCommissionSubtotal) * 100) / 100,
-      tax: Math.round(totalGST * 100) / 100,
-      deliveryCharges: Math.round(deliveryCharges * 100) / 100,
-      platformFee: Math.round(platformFeeTotal * 100) / 100,
-      totalAmount: Math.round(totalAmount * 100) / 100,
-      // Enhanced GST breakdown
+      subtotal,
+      subtotalBeforeGST,
+      tax: totalGST,
+      goodsTotal,
+      deliveryCharges,
+      platformFee: platformFeeTotal,
+      totalAmount,
+      belowMinimumOrder: goodsTotal < minimumOrderValue,
       gstBreakdown: {
         mode: gstMode,
-        merchantGST: Math.round(totalMerchantGST * 100) / 100,
-        platformGST: Math.round(totalPlatformGST * 100) / 100,
-        totalGST: Math.round(totalGST * 100) / 100,
-        isDummyGST,
-        dummyGST: Math.round(totalDummyGST * 100) / 100,
-        platformFeeGST: Math.round(platformFeeGST * 100) / 100
+        merchantGST,
+        platformGST,
+        totalGST,
+        isDummyGST: gstMode === 'no-gst',
+        dummyGST: round2(dummyGST),
+        platformFeeGST
       },
-      // Delivery fee split
       deliverySplit: {
         merchantShare: merchantDeliveryShare,
         platformShare: platformDeliveryShare
       },
-      // Platform fee breakdown
       platformFeeBreakdown: {
-        base: Math.round(platformFeeBase * 100) / 100,
-        gst: Math.round(platformFeeGST * 100) / 100,
-        total: Math.round(platformFeeTotal * 100) / 100
+        base: platformFeeBase,
+        gst: platformFeeGST,
+        total: platformFeeTotal
       },
       breakdown: {
-        taxRate: this.settings.taxRate,
         deliveryConfig: this.settings.deliveryConfig,
-        minimumOrderValue: this.settings.minimumOrderValue,
+        minimumOrderValue,
         gstMode,
-        splitGSTEnabled,
+        gstDisplayMode: this.settings.gstDisplayMode || 'exclusive',
         deliveryFeeSplit
       }
     };
   }
 
   /**
-   * Get the display price for a product based on settings
-   * This calculates the price based on:
-   * 1. Area-specific pricing (if areaId provided and the area has a price for this product)
-   * 2. City-specific pricing (if cityId provided and price exists)
-   * 3. priceDisplayMode (admin/merchant/lowest)
-   * 4. gstMode (no-gst/inclusive/exclusive)
-   * 5. product's individual gstRate and gstType
-   *
-   * @param {Object} product - Product document
-   * @param {String} cityId - Optional city ID for city-specific pricing
-   * @param {String} areaId - Optional area ID for area-specific pricing
+   * Shown price of a product (no size, no bulk): admin price, city price, then area override.
+   * Customers always see the admin selling price, never a merchant cost.
    */
-  async getDisplayPrice(product, cityId = null, areaId = null) {
-    // Step 0: Area override (most specific) — missing entry/price falls through to today's logic
-    const areaPrice = resolveAreaPrice(product, areaId, null, null);
-    if (areaPrice !== null) {
-      return this.calculateDisplayPriceWithGST(
-        areaPrice,
-        product.gstRate || 18,
-        product.gstType || 'exclusive'
-      );
-    }
-
-    let basePrice;
-
-    // Step 1: Check for city-specific pricing (highest priority)
-    if (cityId && product.cityPricing && product.cityPricing.length > 0) {
-      const cityPrice = product.cityPricing.find(
-        cp => cp.cityId.toString() === cityId.toString() && cp.isAvailable
-      );
-
-      if (cityPrice) {
-        basePrice = cityPrice.price;
-        // Skip to GST calculation - city price overrides everything
-        return this.calculateDisplayPriceWithGST(
-          basePrice,
-          product.gstRate || 18,
-          product.gstType || 'exclusive'
-        );
-      }
-    }
-
-    // Step 2: Get the base price based on priceDisplayMode
-    switch (this.settings.priceDisplayMode) {
-      case 'admin':
-        basePrice = product.price; // Admin-set price
-        break;
-
-      case 'merchant':
-        // Find the merchant price (could be multiple merchants)
-        const productId = mongoose.Types.ObjectId.isValid(product._id)
-          ? new mongoose.Types.ObjectId(product._id)
-          : product._id;
-
-        const merchantProduct = await MerchantProduct.findOne({
-          productId: productId,
-          enabled: true,
-          stock: { $gt: 0 }
-        }).sort({ price: 1 }); // Get lowest price
-        basePrice = merchantProduct ? merchantProduct.price : product.price;
-        break;
-
-      case 'lowest':
-        // Find the lowest merchant price
-        const productIdForLowest = mongoose.Types.ObjectId.isValid(product._id)
-          ? new mongoose.Types.ObjectId(product._id)
-          : product._id;
-
-        const lowestPrice = await MerchantProduct.findOne({
-          productId: productIdForLowest,
-          enabled: true,
-          stock: { $gt: 0 }
-        }).sort({ price: 1 });
-        const adminPrice = product.price;
-        const merchantPrice = lowestPrice ? lowestPrice.price : adminPrice;
-        basePrice = Math.min(adminPrice, merchantPrice);
-        break;
-
-      default:
-        basePrice = product.price;
-    }
-
-    // Step 3: Calculate display price based on gstMode and product's GST settings
-    return this.calculateDisplayPriceWithGST(
-      basePrice,
-      product.gstRate || 18,
-      product.gstType || 'exclusive'
-    );
+  getDisplayPrice(product, cityId = null, areaId = null) {
+    const list = resolveAreaPrice(product, areaId, null, this.listPrice(product, null, cityId));
+    return this.displayConverter(product)(Number(list) || 0);
   }
 
   /**
-   * Calculate display price based on GST mode
-   * @param {number} price - The base product price
-   * @param {number} gstRate - Product's GST rate
-   * @param {string} gstType - Product's GST type (inclusive/exclusive/no-gst)
-   * @returns {number} - Price to display to customer
+   * Plain product object for shoppers with every price on the shown basis: price, variants[].price (area size
+   * prices applied) and bulkTiers (flat discounts and per-size prices converted like the price; percent unchanged),
+   * so client-side bulk math matches priceCartLine.
    */
-  calculateDisplayPriceWithGST(price, gstRate, gstType) {
-    const displayMode = this.settings.gstMode || 'exclusive';
-
-    // If product has no GST, always return the price as-is
-    if (gstType === 'no-gst') {
-      return price;
+  toDisplayProduct(productObj, { areaId = null, cityId = null } = {}) {
+    const toDisplay = this.displayConverter(productObj);
+    const shown = { ...productObj, price: this.getDisplayPrice(productObj, cityId, areaId) };
+    if (productObj.variants?.length) {
+      shown.variants = productObj.variants.map(v => ({
+        ...v,
+        price: toDisplay(Number(resolveAreaPrice(productObj, areaId, v.label, this.listPrice(productObj, v.label, cityId))) || 0)
+      }));
     }
-
-    // If GST mode is "no-gst", show base price without any GST calculation
-    if (displayMode === 'no-gst') {
-      // If price is inclusive, extract base price
-      if (gstType === 'inclusive') {
-        const rate = gstRate / 100;
-        const basePrice = price / (1 + rate);
-        return Math.round(basePrice * 100) / 100;
-      }
-      // If price is exclusive, return as-is
-      return price;
+    if (productObj.bulkTiers?.length) {
+      shown.bulkTiers = productObj.bulkTiers.map(t => ({
+        ...t,
+        ...(t.discountPerUnit > 0 ? { discountPerUnit: toDisplay(t.discountPerUnit) } : {}),
+        ...(t.variantPrices?.length
+          ? { variantPrices: t.variantPrices.map(vp => ({ ...vp, price: toDisplay(vp.price) })) }
+          : {})
+      }));
     }
-
-    const rate = gstRate / 100;
-
-    // If displaying exclusive prices, show without GST
-    if (displayMode === 'exclusive') {
-      // If price is inclusive, extract base price
-      if (gstType === 'inclusive') {
-        const basePrice = price / (1 + rate);
-        return Math.round(basePrice * 100) / 100;
-      }
-      // If price is exclusive, return as-is
-      return price;
-    }
-
-    // If displaying inclusive prices, show with GST
-    if (displayMode === 'inclusive') {
-      // If price is exclusive, add GST
-      if (gstType === 'exclusive') {
-        const finalPrice = price * (1 + rate);
-        return Math.round(finalPrice * 100) / 100;
-      }
-      // If price is inclusive, return as-is
-      return price;
-    }
-
-    return price;
+    return shown;
   }
 
   /**
@@ -453,10 +365,10 @@ class PricingCalculator {
   async getTotalStock(productId) {
     if (this.settings.stockValidationMode === 'admin') {
       // Ensure productId is converted to ObjectId for aggregation
-      const objectId = mongoose.Types.ObjectId.isValid(productId) 
+      const objectId = mongoose.Types.ObjectId.isValid(productId)
         ? new mongoose.Types.ObjectId(productId)
         : productId;
-        
+
       // Sum all merchant stocks — include both root stock (non-variant) and variantPricing stock
       const result = await MerchantProduct.aggregate([
         { $match: { productId: objectId, enabled: true } },
@@ -479,6 +391,44 @@ class PricingCalculator {
       return 0; // This would be handled per merchant
     }
   }
+}
+
+/**
+ * Pricing parameters an order was placed with: its pricingSnapshot, else (older orders) read back from the order's
+ * own stored numbers — never today's settings.
+ */
+function orderPricingSettings(order) {
+  const snap = order.pricingSnapshot;
+  if (snap?.gstMode) return { ...snap };
+
+  const delivery = Number(order.deliveryCharge) || 0;
+  const split = order.deliverySplit || {};
+  const merchantPercent = delivery > 0 && (split.merchantShare || split.platformShare)
+    ? (Number(split.merchantShare) || 0) / delivery * 100
+    : 100;
+  const feeGST = Number(order.gstBreakdown?.platformFeeGST) || 0;
+  const feeBase = Math.max(0, (Number(order.platformFee) || 0) - feeGST);
+  const feeOn = Number(order.subtotalBeforeGST) || Number(order.subtotal) || 0;
+  return {
+    gstMode: order.gstBreakdown?.mode || 'no-gst',
+    platformFeeRate: feeOn > 0 ? feeBase / feeOn : 0,
+    applyGSTOnPlatformFee: feeGST > 0,
+    deliveryConfig: order.pricingBreakdown?.deliveryConfig || { type: 'fixed', fixedCharge: delivery },
+    deliveryFeeSplit: { merchantPercent, platformPercent: 100 - merchantPercent },
+    minimumOrderValue: Number(order.pricingBreakdown?.minimumOrderValue) || 0,
+    commissionModel: (order.merchantPayouts || []).some(p => p.commissionModel === 'pilot') ? 'pilot' : 'markup'
+  };
+}
+
+/**
+ * Order totals recomputed from the order's own non-cancelled lines (e.g. after an item cancel) with the pricing
+ * parameters the order was placed with (orderPricingSettings). Call before overwriting the order's money fields.
+ * @param {Object} order - Order doc or plain object
+ * @returns {Object} same shape as calculateOrderTotals
+ */
+function recalculateOrderTotals(order) {
+  const calc = new PricingCalculator(orderPricingSettings(order));
+  return calc.calculateOrderTotals((order.items || []).filter(i => i.itemStatus !== 'cancelled'));
 }
 
 /**
@@ -511,20 +461,9 @@ function resolveAreaPrice(product, areaId, variantLabel, fallback) {
 }
 
 /**
- * Plain product object for API responses with area size prices applied to variants[].price
- * (same basis as stored variant prices). Returns the input untouched when nothing applies.
- */
-function withAreaVariantPrices(productObj, areaId) {
-  if (!productObj.variants?.length || !findAreaPricing(productObj, areaId)) return productObj;
-  return {
-    ...productObj,
-    variants: productObj.variants.map(v => ({ ...v, price: resolveAreaPrice(productObj, areaId, v.label, v.price) }))
-  };
-}
-
-/**
- * Area id for pricing: the delivery address's area (address.areaId, else resolved from its
- * coordinates/pincode) wins; else the client's areaId when it is an active area; else null.
+ * Area id for pricing. With a delivery address, only that address's area counts (address.areaId, else resolved
+ * from its coordinates/pincode); an address no area covers gets default prices (null), whatever the client sent.
+ * Without an address (browsing, guest cart preview) the client's areaId is used when it is an active area.
  * @param {{ address?: Object|null, areaId?: any }} opts
  * @returns {Promise<string|null>}
  */
@@ -532,7 +471,7 @@ async function resolvePricingAreaId({ address = null, areaId = null } = {}) {
   const Area = require('../models/Area');
   if (address) {
     const area = await Area.forAddress(address);
-    if (area) return String(area._id);
+    return area ? String(area._id) : null;
   }
   if (!areaId || !mongoose.Types.ObjectId.isValid(String(areaId))) return null;
   return (await Area.exists({ _id: areaId, isActive: true })) ? String(areaId) : null;
@@ -557,7 +496,7 @@ function resolveBulkTier(product, quantity) {
  *  - flat:    P − tier.discountPerUnit
  *  - percent: P × (1 − tier.discountPercent/100), rounded to paise
  *  - perSize: tier.variantPrices[variantLabel].price when below P (missing label → P)
- * Never above P, never below 0.
+ * Never above P, never below ₹0.01.
  * @param {Object} product - Product (doc or lean) with optional bulkMode/bulkTiers
  * @param {number} unitPrice - Normal unit price P (base, variant or city; whatever basis the caller uses)
  * @param {number} quantity - Combined quantity of this product across all cart lines (all sizes)
@@ -574,7 +513,7 @@ function applyBulkTier(product, unitPrice, quantity, variantLabel = null, toUnit
   let bulkPrice = unitPrice;
   switch (product.bulkMode || 'flat') {
     case 'percent':
-      if (tier.discountPercent > 0) bulkPrice = Math.round(unitPrice * (1 - tier.discountPercent / 100) * 100) / 100;
+      if (tier.discountPercent > 0) bulkPrice = round2(unitPrice * (1 - tier.discountPercent / 100));
       break;
     case 'perSize': {
       const entry = variantLabel ? (tier.variantPrices || []).find(vp => vp.label === variantLabel) : null;
@@ -582,15 +521,16 @@ function applyBulkTier(product, unitPrice, quantity, variantLabel = null, toUnit
       break;
     }
     default:
-      if (tier.discountPerUnit > 0) bulkPrice = Math.round((unitPrice - tier.discountPerUnit) * 100) / 100;
+      if (tier.discountPerUnit > 0) bulkPrice = round2(unitPrice - tier.discountPerUnit);
   }
-  bulkPrice = Math.max(0, bulkPrice);
+  // A tier never makes the line free (validation rejects such tiers; this guards older data)
+  bulkPrice = Math.max(MIN_UNIT_PRICE, bulkPrice);
   if (!(bulkPrice < unitPrice)) return { unitPrice, tier: null, discountPerUnit: 0 };
 
   return {
     unitPrice: bulkPrice,
     tier: { minQty: tier.minQty },
-    discountPerUnit: Math.round((unitPrice - bulkPrice) * 100) / 100
+    discountPerUnit: round2(unitPrice - bulkPrice)
   };
 }
 
@@ -636,6 +576,10 @@ module.exports = {
   combinedQuantities,
   findAreaPricing,
   resolveAreaPrice,
-  withAreaVariantPrices,
-  resolvePricingAreaId
+  resolvePricingAreaId,
+  recalculateOrderTotals,
+  effectiveGstRate,
+  lineTax,
+  lineUnitBase,
+  merchantUnitCost
 };

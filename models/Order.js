@@ -1,5 +1,50 @@
 const mongoose = require('mongoose');
 
+// Lifecycle event types (OrderLogService rejects anything else so a bad event can never
+// make later saves of the order fail validation)
+const LIFECYCLE_EVENTS = [
+  'order_created', 'order_assigned', 'order_claimed', 'order_accepted', 'order_rejected',
+  'order_status_updated', 'order_shipped', 'order_delivered', 'order_cancelled', 'item_cancelled',
+  'payment_confirmed', 'payment_failed', 'stock_updated', 'refund_initiated', 'refund_completed'
+];
+
+// Atomic per-day order-number sequence: { _id: 'ORDyymmdd', seq }
+const OrderCounter = mongoose.models.OrderCounter || mongoose.model('OrderCounter', new mongoose.Schema({
+  _id: String,
+  seq: { type: Number, default: 0 }
+}, { versionKey: false }));
+
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+/** 'ORDyymmdd' for the current India (IST) calendar day. */
+function orderNumberPrefix(now = new Date()) {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  const yy = String(ist.getUTCFullYear()).slice(-2);
+  const mm = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(ist.getUTCDate()).padStart(2, '0');
+  return `ORD${yy}${mm}${dd}`;
+}
+
+/**
+ * Next free order number for today (IST), e.g. ORD2612200043. The counter is incremented
+ * atomically, so concurrent orders never share a number; numbers already taken (orders created
+ * before the counter existed, renamed/backdated orders) are skipped by raising the counter past them.
+ */
+async function nextOrderNumber(OrderModel) {
+  const prefix = orderNumberPrefix();
+  for (;;) {
+    const { seq } = await OrderCounter.findOneAndUpdate(
+      { _id: prefix }, { $inc: { seq: 1 } }, { upsert: true, new: true }
+    );
+    const candidate = `${prefix}${String(seq).padStart(4, '0')}`;
+    if (!(await OrderModel.exists({ orderNumber: candidate }))) return candidate;
+    const taken = await OrderModel.find({ orderNumber: { $regex: `^${prefix}\\d+$` } })
+      .select('orderNumber').lean();
+    const maxTaken = Math.max(seq, ...taken.map(o => Number(o.orderNumber.slice(prefix.length))));
+    await OrderCounter.updateOne({ _id: prefix }, { $max: { seq: maxTaken } });
+  }
+}
+
 const orderItemSchema = new mongoose.Schema({
   productId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -48,6 +93,11 @@ const orderItemSchema = new mongoose.Schema({
   sku: {
     type: String
   },
+  // HSN code snapshotted from the product at placement (tax invoice)
+  hsnCode: {
+    type: String,
+    default: ''
+  },
   weight: {
     type: Number,
     default: 0
@@ -74,6 +124,10 @@ const orderItemSchema = new mongoose.Schema({
     enum: ['area', 'zone', 'unassigned'],
     default: 'unassigned'
   },
+  // When this line was delivered (COD collected for it)
+  deliveredAt: {
+    type: Date
+  },
   gstRate: {
     type: Number,
     default: 0
@@ -81,6 +135,11 @@ const orderItemSchema = new mongoose.Schema({
   gstType: {
     type: String,
     default: 'exclusive'
+  },
+  // GST on this line in rupees (0 in no-gst mode)
+  gstAmount: {
+    type: Number,
+    min: 0
   }
 });
 
@@ -114,6 +173,12 @@ const orderSchema = new mongoose.Schema({
   deliveryAddressId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Address'
+  },
+  // Delivery area resolved by the server from the delivery address (null = outside every area)
+  areaId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Area',
+    default: null
   },
   // Delivery location with GPS coordinates
   deliveryLocation: {
@@ -176,6 +241,23 @@ const orderSchema = new mongoose.Schema({
     deliveryConfig: Object,
     minimumOrderValue: Number
   },
+  // Pricing settings the order was placed with (gstMode, platformFeeRate, applyGSTOnPlatformFee,
+  // deliveryConfig, deliveryFeeSplit, minimumOrderValue, commissionModel) — later re-pricing uses these
+  pricingSnapshot: {
+    type: mongoose.Schema.Types.Mixed
+  },
+  // Seller details printed on this order's bill, frozen at placement
+  invoiceSnapshot: {
+    type: new mongoose.Schema({
+      legalName: String,
+      address: String,
+      gstin: String,
+      stateCode: String,
+      stateName: String,
+      phone: String
+    }, { _id: false }),
+    default: undefined
+  },
   // GST split breakdown between merchant and platform
   gstBreakdown: {
     mode: {
@@ -200,6 +282,11 @@ const orderSchema = new mongoose.Schema({
       default: false
     },
     platformFeeGST: {
+      type: Number,
+      default: 0
+    },
+    // Display-only GST shown on no-gst bills (isDummyGST)
+    dummyGST: {
       type: Number,
       default: 0
     }
@@ -262,9 +349,7 @@ const orderSchema = new mongoose.Schema({
   lifecycle: [{
     eventType: {
       type: String,
-      enum: ['order_created', 'order_assigned', 'order_accepted', 'order_rejected', 
-             'order_shipped', 'order_delivered', 'order_cancelled', 'payment_confirmed', 
-             'payment_failed', 'stock_updated', 'refund_initiated', 'refund_completed'],
+      enum: LIFECYCLE_EVENTS,
       required: true
     },
     timestamp: {
@@ -315,6 +400,7 @@ const orderSchema = new mongoose.Schema({
     deliveryShare: Number,                             // Merchant's share of delivery fee
     platformDeliveryShare: { type: Number, default: 0 }, // Platform's share of delivery fee
     platformFeeShare: Number,                          // Merchant's share of platform fee
+    platformFeeGSTShare: { type: Number, default: 0 }, // GST on that platform-fee share (platform remits)
     platformPromoShare: { type: Number, default: 0 },   // Platform-funded customer discount share (not collected; deducted from amountOwePlatform)
     platformCommission: Number,                        // Platform's markup (price - cost, GST excluded)
 
@@ -341,7 +427,15 @@ const orderSchema = new mongoose.Schema({
       default: 'pending'
     },
     settlementDate: Date,
+    settlementNotes: String,
+    settlementId: { type: mongoose.Schema.Types.ObjectId, ref: 'Settlement' },
+    // Commission model used for this payout ('markup' | 'pilot') and whether it was a free pilot order
+    commissionModel: String,
+    freeOrder: { type: Boolean, default: false }
   }],
+  // Customer asked for a GST tax invoice (B2B) and their GSTIN
+  gstInvoiceRequested: { type: Boolean, default: false },
+  buyerGstin: { type: String, trim: true, uppercase: true, default: '' },
   notes: {
     type: String,
     trim: true
@@ -352,37 +446,32 @@ const orderSchema = new mongoose.Schema({
 
 // Generate order number before saving
 orderSchema.pre('save', async function(next) {
-  if (this.isNew) {
-    const date = new Date();
-    const year = date.getFullYear().toString().slice(-2);
-    const month = (date.getMonth() + 1).toString().padStart(2, '0');
-    const day = date.getDate().toString().padStart(2, '0');
-    
-    // Get count of orders for today
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    
-    const count = await this.constructor.countDocuments({
-      createdAt: { $gte: today, $lt: tomorrow }
-    });
-    
-    this.orderNumber = `ORD${year}${month}${day}${(count + 1).toString().padStart(4, '0')}`;
+  if (this.isNew && !this.orderNumber) {
+    this.orderNumber = await nextOrderNumber(this.constructor);
   }
   next();
 });
 
-orderSchema.pre("save", function (next) {
-  if (this.isModified("items")) {
-    const statuses = this.items.map(i => i.itemStatus);
+/**
+ * Order status from its lines; cancelled lines are ignored unless every line is cancelled.
+ * pending (awaiting a merchant) < assigned < processing < shipped < delivered.
+ */
+function deriveOrderStatus(items) {
+  const active = items.map(i => i.itemStatus).filter(s => s !== 'cancelled');
+  if (!active.length) return 'cancelled';
+  if (active.includes('pending')) return 'pending';
+  if (active.every(s => s === 'assigned')) return 'assigned';
+  if (active.some(s => s === 'assigned' || s === 'processing' || s === 'approved')) return 'processing';
+  if (active.includes('shipped')) return 'shipped';
+  return 'delivered';
+}
 
-    if (statuses.every(s => s === "delivered")) this.orderStatus = "delivered";
-    else if (statuses.every(s => s === "cancelled")) this.orderStatus = "cancelled";
-    else if (statuses.some(s => s === "processing" || s === "assigned")) this.orderStatus = "processing";
-    else if (statuses.some(s => s === "pending")) this.orderStatus = "pending";
-    else if (statuses.some(s => s === "shipped")) this.orderStatus = "shipped";
-    else this.orderStatus = "approved"; // fallback
+orderSchema.pre("save", function (next) {
+  if (this.isNew || this.isModified("items")) {
+    this.orderStatus = deriveOrderStatus(this.items);
+    // COD is collected on delivery: once every remaining line is delivered the order is paid
+    if (this.orderStatus === 'delivered' && this.paymentStatus === 'pending') this.paymentStatus = 'paid';
+    if (this.orderStatus === 'delivered' && !this.actualDeliveryDate) this.actualDeliveryDate = new Date();
   }
   next();
 });
@@ -402,9 +491,14 @@ orderSchema.pre('save', function(next) {
 orderSchema.index({ customerId: 1, createdAt: -1 });
 orderSchema.index({ 'items.assignedMerchantId': 1, orderStatus: 1 });
 orderSchema.index({ orderStatus: 1, createdAt: -1 });
-orderSchema.index({ orderNumber: 1 });
 
 // Index for geospatial queries
 orderSchema.index({ deliveryLocation: '2dsphere' });
 
-module.exports = mongoose.model('Order', orderSchema);
+const Order = mongoose.model('Order', orderSchema);
+Order.LIFECYCLE_EVENTS = LIFECYCLE_EVENTS;
+Order.deriveOrderStatus = deriveOrderStatus;
+Order.orderNumberPrefix = orderNumberPrefix;
+Order.OrderCounter = OrderCounter;
+
+module.exports = Order;

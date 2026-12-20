@@ -8,6 +8,55 @@ import ExcelImportExport from "../../components/products/ExcelImportExport";
 import axios from "axios";
 import { compressToWebP } from "../../utils/imageUtils";
 
+// Blank add-product form. Stock is not a catalogue field: partners hold it (Merchant → Products).
+const emptyProductForm = () => ({
+  category: "",
+  name: "",
+  description: "",
+  unit: "",
+  specification: "",
+  images: [],
+  sku: "",
+  price: "",
+  mrp: "",
+  hsnCode: "",
+  enabled: true,
+  gstRate: 18,
+  gstType: "exclusive",
+  bulkMode: "flat", // flat | percent | perSize
+  bulkTiers: [], // rows: {minQty, discountPerUnit, discountPercent, variantPrices: {label: price}}
+  variants: [], // [{label, price}]
+  areaPricing: [], // rows: {areaId, price, variantPrices: {label: price}}
+});
+
+/**
+ * Price checks before saving (the API enforces the same): an enabled product without sizes needs a price > 0,
+ * every size a label and a price > 0, MRP (if set) not below the price, HSN 4/6/8 digits.
+ * @returns {{ error?: string, payload?: object }} payload has numeric price/mrp
+ */
+function checkProductPricing(formData) {
+  const price = formData.price === "" ? 0 : Number(formData.price);
+  const mrp = formData.mrp === "" ? 0 : Number(formData.mrp);
+  const sizes = formData.variants;
+  if (!Number.isFinite(price) || price < 0) return { error: "Price must be a number of 0 or more" };
+  if (!Number.isFinite(mrp) || mrp < 0) return { error: "MRP must be a number of 0 or more" };
+  if (!sizes.length && formData.enabled && !(price > 0)) return { error: "Enter a price above ₹0 (or untick Enabled)" };
+  const labels = new Set();
+  for (const v of sizes) {
+    const label = String(v.label || "").trim();
+    if (!label) return { error: "Every size needs a label" };
+    if (labels.has(label.toLowerCase())) return { error: `Size "${label}" is listed twice` };
+    labels.add(label.toLowerCase());
+    if (!(Number(v.price) > 0)) return { error: `Price for ${label} must be above ₹0` };
+  }
+  if (!sizes.length && mrp > 0 && mrp < price) return { error: `MRP ₹${mrp} is below the price ₹${price}` };
+  if (formData.hsnCode && !/^(\d{4}|\d{6}|\d{8})$/.test(formData.hsnCode.trim())) {
+    return { error: "HSN code must be 4, 6 or 8 digits (e.g. 2523 cement, 7214 TMT, 2505 sand)" };
+  }
+  // Products with sizes are priced per size only: saving clears any stale root price/MRP
+  return { payload: { price: sizes.length ? 0 : price, mrp: sizes.length ? 0 : mrp, hsnCode: formData.hsnCode.trim() } };
+}
+
 const BULK_MODES = [
   { value: 'flat', label: '₹ off (all sizes)' },
   { value: 'percent', label: '% off (all sizes)' },
@@ -66,7 +115,7 @@ const normalizeBulkTiers = (rows = [], mode = 'flat', variants = []) => {
       const variantPrices = [];
       for (const label of sizeCells) {
         const price = Number(row.variantPrices[label]);
-        if (!Number.isFinite(price) || price < 0) return { error: `Bulk price ${minQty}+: ${label} price must be 0 or more` };
+        if (!Number.isFinite(price) || price <= 0) return { error: `Bulk price ${minQty}+: ${label} price must be above ₹0` };
         variantPrices.push({ label, price });
       }
       tiers.push({ minQty, variantPrices });
@@ -313,7 +362,7 @@ const normalizeAreaPricing = (rows = [], variants = [], areaName = (id) => id) =
       const variantPrices = [];
       for (const label of labels.filter((l) => !isBlank(row.variantPrices?.[l]))) {
         const price = Number(row.variantPrices[label]);
-        if (!Number.isFinite(price) || price < 0) return { error: `Price for ${name}: ${label} price must be 0 or more` };
+        if (!Number.isFinite(price) || price <= 0) return { error: `Price for ${name}: ${label} price must be above ₹0` };
         variantPrices.push({ label, price });
       }
       if (isAvailable && !variantPrices.length) return { error: `Price for ${name}: enter at least one size price or remove the area` };
@@ -322,7 +371,7 @@ const normalizeAreaPricing = (rows = [], variants = [], areaName = (id) => id) =
       areaPricing.push({ areaId: row.areaId, isAvailable });
     } else {
       const price = Number(row.price);
-      if (isBlank(row.price) || !Number.isFinite(price) || price < 0) return { error: `Price for ${name}: enter a price of 0 or more` };
+      if (isBlank(row.price) || !Number.isFinite(price) || price <= 0) return { error: `Price for ${name}: enter a price above ₹0` };
       areaPricing.push({ areaId: row.areaId, price, isAvailable });
     }
   }
@@ -474,12 +523,11 @@ const AreaPriceEditor = ({ formData, setFormData }) => {
 const Products = () => {
   const queryClient = useQueryClient();
 
-  // Fetch products
+  // The whole catalogue (the table searches and pages it); the API caps admin lists at 1000
   const { data: productList, isLoading, error } = useQuery({
-    queryKey: ["products"],
-    queryFn: () => productAPI.getProducts(),
+    queryKey: ["products", "admin-all"],
+    queryFn: () => productAPI.getProducts({ limit: 1000 }),
   });
-  console.log(productList);
 
   // Fetch categories
   const { data: categories = [] } = useQuery({
@@ -497,24 +545,7 @@ const Products = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [editModal, setEditModal] = useState({ open: false, product: null });
-  const [formData, setFormData] = useState({
-    category: "",
-    name: "",
-    description: "",
-    unit: "",
-    specification: "",
-    images: [],
-    sku: "",
-    price: 0,
-    stock: 0,
-    enabled: true,
-    gstRate: 18,
-    gstType: "exclusive",
-    bulkMode: "flat", // flat | percent | perSize
-    bulkTiers: [], // rows: {minQty, discountPerUnit, discountPercent, variantPrices: {label: price}}
-    variants: [], // [{label, price, stock}]
-    areaPricing: [], // rows: {areaId, price, variantPrices: {label: price}}
-  });
+  const [formData, setFormData] = useState(emptyProductForm);
   const [newCategory, setNewCategory] = useState("");
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [uploadingImages, setUploadingImages] = useState(false);
@@ -534,24 +565,7 @@ const Products = () => {
       queryClient.invalidateQueries(["products"]);
       toast.success("Product added!");
       // Reset form and close modal
-      setFormData({
-        category: "",
-        name: "",
-        description: "",
-        unit: "",
-        specification: "",
-        images: [],
-        sku: "",
-        price: 0,
-        stock: 0,
-        enabled: true,
-        gstRate: 18,
-        gstType: "exclusive",
-        bulkMode: "flat",
-        bulkTiers: [],
-        variants: [],
-        areaPricing: [],
-      });
+      setFormData(emptyProductForm());
       setSelectedFiles([]);
       setIsAddModalOpen(false);
     },
@@ -657,6 +671,8 @@ const Products = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    const { payload: prices, error: priceError } = checkProductPricing(formData);
+    if (priceError) return toast.error(priceError);
     const { tiers: bulkTiers, error: tierError } = normalizeBulkTiers(formData.bulkTiers, formData.bulkMode, formData.variants);
     if (tierError) return toast.error(tierError);
     const { areaPricing, error: areaError } = normalizeAreaPricing(formData.areaPricing, formData.variants, areaName);
@@ -674,17 +690,13 @@ const Products = () => {
       }
     }
 
-    const productData = {
+    createProductMutation.mutate({
       ...formData,
+      ...prices,
       bulkTiers,
       areaPricing,
       images: imageUrls
-    };
-
-    console.log('📦 Submitting product data:', productData);
-    console.log('🖼️ Images array:', productData.images);
-
-    createProductMutation.mutate(productData);
+    });
   };
 
   // Submit category
@@ -701,6 +713,10 @@ const Products = () => {
   const handleEditSubmit = async (e) => {
     e.preventDefault();
 
+    const { payload: prices, error: priceError } = checkProductPricing(formData);
+    if (priceError) return toast.error(priceError);
+    const priceDrop = editModal.product?.price > 0 && prices.price > 0 && prices.price < editModal.product.price * 0.7;
+    if (priceDrop && !window.confirm(`Price drops from ₹${editModal.product.price} to ₹${prices.price} (more than 30% lower). Partners whose cost is above the new price sell at a loss. Save anyway?`)) return;
     const { tiers: bulkTiers, error: tierError } = normalizeBulkTiers(formData.bulkTiers, formData.bulkMode, formData.variants);
     if (tierError) return toast.error(tierError);
     const { areaPricing, error: areaError } = normalizeAreaPricing(formData.areaPricing, formData.variants, areaName);
@@ -718,10 +734,10 @@ const Products = () => {
       }
     }
 
-    console.log(formData);
     updateProductMutation.mutate({
       id: editModal.product._id,
       ...formData,
+      ...prices,
       bulkTiers,
       areaPricing,
       images: imageUrls
@@ -740,10 +756,11 @@ const Products = () => {
       specification: product.specification || "",
       images: product.images || [],
       sku: product.sku || "",
-      price: product.price || 0,
-      stock: product.stock || 0,
+      price: product.price || "",
+      mrp: product.mrp || "",
+      hsnCode: product.hsnCode || "",
       enabled: product.enabled || false,
-      gstRate: product.gstRate || 18,
+      gstRate: product.gstRate ?? 18,
       gstType: product.gstType || "exclusive",
       bulkMode: product.bulkMode || "flat",
       bulkTiers: (product.bulkTiers || []).map(bulkTierToRow),
@@ -872,24 +889,7 @@ const Products = () => {
           />
         <button
   onClick={() => {
-    setFormData({
-      category: "",
-      name: "",
-      description: "",
-      unit: "",
-      specification: "",
-      images: [],
-      sku: "",
-      price: 0,
-      stock: 0,
-      enabled: true,
-      gstRate: 18,
-      gstType: "exclusive",
-      bulkMode: "flat",
-      bulkTiers: [],
-      variants: [],
-      areaPricing: [],
-    });
+    setFormData(emptyProductForm());
     setSelectedFiles([]);
     setIsAddModalOpen(true);
   }}
@@ -1270,27 +1270,31 @@ const ProductModal = ({ formData, setFormData, categories, onSubmit, onClose, on
           {formData.variants.length > 0 ? (
             <div className="col-span-2 flex items-center gap-2 bg-blue-50 border border-blue-200 rounded-md px-3 py-2 text-sm text-blue-700">
               <span>💡</span>
-              <span>Price &amp; Stock are set per variant below — no base price needed.</span>
+              <span>Prices are set per size below. Stock is set by each partner.</span>
             </div>
           ) : (
             <>
               <div>
-                <label className="block text-sm font-medium text-gray-700">Price</label>
+                <label className="block text-sm font-medium text-gray-700">Price (₹)</label>
                 <input
                   type="number"
                   name="price"
+                  min="0.01"
+                  step="0.01"
                   value={formData.price}
-                  onChange={(e) => setFormData({ ...formData, price: parseFloat(e.target.value) })}
+                  onChange={(e) => setFormData({ ...formData, price: e.target.value })}
                   className="mt-1 block w-full border border-gray-300 rounded-md p-2"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700">Stock</label>
+                <label className="block text-sm font-medium text-gray-700">MRP (₹, optional)</label>
                 <input
                   type="number"
-                  name="stock"
-                  value={formData.stock}
-                  onChange={(e) => setFormData({ ...formData, stock: parseInt(e.target.value) })}
+                  name="mrp"
+                  min="0"
+                  step="0.01"
+                  value={formData.mrp}
+                  onChange={(e) => setFormData({ ...formData, mrp: e.target.value })}
                   className="mt-1 block w-full border border-gray-300 rounded-md p-2"
                 />
               </div>
@@ -1317,7 +1321,7 @@ const ProductModal = ({ formData, setFormData, categories, onSubmit, onClose, on
               onClick={() =>
                 setFormData({
                   ...formData,
-                  variants: [...formData.variants, { label: "", price: 0, stock: 0 }],
+                  variants: [...formData.variants, { label: "", price: "" }],
                 })
               }
               className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700"
@@ -1332,9 +1336,8 @@ const ProductModal = ({ formData, setFormData, categories, onSubmit, onClose, on
             <div className="space-y-2">
               {/* Header */}
               <div className="grid grid-cols-12 gap-2 text-xs font-medium text-gray-500 px-1">
-                <span className="col-span-4">Label (size/grade)</span>
-                <span className="col-span-3">Price (₹)</span>
-                <span className="col-span-3">Stock</span>
+                <span className="col-span-5">Label (size/grade)</span>
+                <span className="col-span-5">Price (₹)</span>
                 <span className="col-span-2"></span>
               </div>
               {formData.variants.map((variant, idx) => (
@@ -1348,31 +1351,20 @@ const ProductModal = ({ formData, setFormData, categories, onSubmit, onClose, on
                       updated[idx] = { ...updated[idx], label: e.target.value };
                       setFormData({ ...formData, variants: updated });
                     }}
-                    className="col-span-4 border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    className="col-span-5 border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   />
                   <input
                     type="number"
                     placeholder="0"
-                    min="0"
+                    min="0.01"
+                    step="0.01"
                     value={variant.price}
                     onChange={(e) => {
                       const updated = [...formData.variants];
-                      updated[idx] = { ...updated[idx], price: parseFloat(e.target.value) || 0 };
+                      updated[idx] = { ...updated[idx], price: e.target.value === "" ? "" : parseFloat(e.target.value) };
                       setFormData({ ...formData, variants: updated });
                     }}
-                    className="col-span-3 border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                  <input
-                    type="number"
-                    placeholder="0"
-                    min="0"
-                    value={variant.stock}
-                    onChange={(e) => {
-                      const updated = [...formData.variants];
-                      updated[idx] = { ...updated[idx], stock: parseInt(e.target.value) || 0 };
-                      setFormData({ ...formData, variants: updated });
-                    }}
-                    className="col-span-3 border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    className="col-span-5 border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   />
                   <button
                     type="button"
@@ -1424,13 +1416,25 @@ const ProductModal = ({ formData, setFormData, categories, onSubmit, onClose, on
                 className="block w-full border border-gray-300 rounded-md p-2"
               >
                 <option value={0}>0% (Exempted)</option>
-                <option value={5}>5% (Essential goods - Sand, Bricks)</option>
-                <option value={12}>12% (Standard goods)</option>
-                <option value={18}>18% (Most goods - Steel, Electrical)</option>
-                <option value={28}>28% (Luxury goods - Cement, Tiles, Paints)</option>
+                <option value={5}>5% (Sand, stone chips / gitti, bricks)</option>
+                <option value={12}>12%</option>
+                <option value={18}>18% (Cement, TMT steel, most goods)</option>
+                <option value={28}>28%</option>
               </select>
             </div>
           )}
+          <div className="mt-3">
+            <label className="block text-sm text-gray-600 mb-1">HSN code (printed on GST invoices)</label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={8}
+              placeholder="e.g. 2523 cement, 7214 TMT, 2505 sand, 2517 gitti"
+              value={formData.hsnCode}
+              onChange={(e) => setFormData({ ...formData, hsnCode: e.target.value.replace(/\D/g, '') })}
+              className="block w-full border border-gray-300 rounded-md p-2"
+            />
+          </div>
         </div>
         <div>
           <label className="inline-flex items-center mt-2">

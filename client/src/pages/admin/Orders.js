@@ -1,18 +1,24 @@
 import React, { useState } from "react";
-import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useMutation, keepPreviousData } from "@tanstack/react-query";
 import { orderAPI, merchantAPI } from "../../services/api";
 import { ChevronDownIcon, ChevronUpIcon } from "@heroicons/react/24/outline";
 import OrderLifecycleModal from "../../components/orders/OrderLifecycleModal";
 import OrderDetailsModal from "../../components/modals/OrderDetailsModal";
 import ResponsiveTable from "../../components/ui/ResponsiveTable";
+import ListPager from "../../components/ui/ListPager";
 import OrderCard from "../../components/ui/OrderCard";
 import { toast } from 'react-hot-toast';
+import { formatRupees } from '../../utils/money';
 
 const Orders = () => {
   const queryClient = useQueryClient();
+  // Server-paged (20 per page) with search by order number / customer name / phone
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
   const { data: orderList, isLoading, error } = useQuery({
-    queryKey: ["orders"],
-    queryFn: () => orderAPI.getOrders(),
+    queryKey: ["orders", "admin", page, search],
+    queryFn: () => orderAPI.getOrders({ page, limit: 20, ...(search ? { q: search } : {}) }),
+    placeholderData: keepPreviousData,
   });
 
   const [expandedOrders, setExpandedOrders] = useState({});
@@ -125,6 +131,44 @@ const Orders = () => {
     return status !== 'delivered' && status !== 'cancelled';
   };
 
+  // Undo a delivery marked by mistake (refused by the server once the partner's payout is in a settlement)
+  const undoDeliveryMutation = useMutation({
+    mutationFn: ({ orderId, itemId, reason }) => orderAPI.adminUndoDelivery(orderId, itemId, reason),
+    onSuccess: () => {
+      toast.success('Delivery undone; the line is back to shipped');
+      queryClient.invalidateQueries(['orders']);
+    },
+    onError: (error) => {
+      toast.error(error.response?.data?.message || 'Failed to undo delivery');
+    }
+  });
+
+  const inSettlement = (order, item) => {
+    const merchantId = item.assignedMerchantId?._id || item.assignedMerchantId;
+    const payout = order.merchantPayouts?.find((p) => String(p.merchantId?._id || p.merchantId) === String(merchantId));
+    return Boolean(payout && (payout.settlementId || ['processing', 'settled'].includes(payout.settlementStatus)));
+  };
+
+  const handleUndoDelivery = (order, item) => {
+    const reason = window.prompt(`Undo delivery of ${item.productName} in order #${order.orderNumber}? Enter the reason:`);
+    if (reason && reason.trim()) {
+      undoDeliveryMutation.mutate({ orderId: order._id, itemId: item._id, reason: reason.trim() });
+    }
+  };
+
+  const renderUndoDelivery = (order, item) => (
+    item.itemStatus === 'delivered' && !inSettlement(order, item) ? (
+      <button
+        type="button"
+        onClick={() => handleUndoDelivery(order, item)}
+        disabled={undoDeliveryMutation.isPending}
+        className="ml-2 text-xs text-red-600 hover:underline disabled:opacity-50"
+      >
+        Undo delivery
+      </button>
+    ) : null
+  );
+
   if (isLoading) return <div className="text-center py-12">Loading orders...</div>;
   if (error) return <div className="text-red-600 text-center py-12">{error.message}</div>;
 
@@ -162,6 +206,14 @@ const Orders = () => {
           <p className="text-gray-600">Manage all orders in the system</p>
         </div>
 
+        <ListPager
+          page={page}
+          totalPages={orderList?.totalPages}
+          total={orderList?.total}
+          onPage={setPage}
+          onSearch={(q) => { setSearch(q); setPage(1); }}
+          searchPlaceholder="Order no., customer name or phone"
+        />
         <ResponsiveTable
           data={orderList?.orders || []}
           loading={isLoading}
@@ -197,6 +249,7 @@ const Orders = () => {
                             item.itemStatus.slice(1)
                           : "Pending"}
                       </span>
+                      {renderUndoDelivery(order, item)}
                     </div>
 
                     <div className="text-sm text-gray-600">
@@ -292,7 +345,7 @@ const Orders = () => {
                     <span className="text-sm text-gray-500">{order.customerPhone}</span>
                   </div>
                 </td>
-                <td className="px-4 py-2">₹{order.totalAmount}</td>
+                <td className="px-4 py-2">{formatRupees(order.totalAmount)}</td>
                 <td className="px-4 py-2">
                   <span
                     className={`px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(
@@ -399,15 +452,16 @@ const Orders = () => {
                                   </span>
                                 </td>
                                 <td className="px-3 py-2 text-right text-gray-600">
-                                  ₹{(item.unitPrice || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {formatRupees(item.unitPrice)}
                                 </td>
                                 <td className="px-3 py-2 text-right font-medium text-gray-900">
-                                  ₹{((item.unitPrice || 0) * (item.quantity || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {formatRupees(item.totalPrice ?? (item.unitPrice || 0) * (item.quantity || 0))}
                                 </td>
                                 <td className="px-3 py-2 text-center">
                                   <span className={`px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(item.itemStatus)}`}>
                                     {item.itemStatus?.charAt(0).toUpperCase() + item.itemStatus?.slice(1) || 'Pending'}
                                   </span>
+                                  {renderUndoDelivery(order, item)}
                                 </td>
                                 <td className="px-3 py-2 text-sm">
                                   {item.assignedMerchantId ? (

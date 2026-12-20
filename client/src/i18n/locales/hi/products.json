@@ -82,7 +82,8 @@
     "badges": {
       "fastDelivery": "⚡ 60 मिनट में डिलीवरी — Ranchi",
       "payOnDelivery": "💵 डिलीवरी पर भुगतान",
-      "genuine": "✓ 100% असली माल · GST बिल"
+      "genuine": "✓ 100% असली माल · हर ऑर्डर पर बिल",
+      "genuineGst": "✓ 100% असली माल · GST बिल"
     },
     "selectSize": "साइज़ चुनें",
     "required": "(ज़रूरी)",
@@ -101,8 +102,10 @@
     "priceTable": {
       "heading": "रांची में {{name}} का साइज़ के हिसाब से रेट",
       "size": "साइज़",
-      "price": "रेट (GST सहित)",
-      "outOfStock": "स्टॉक में नहीं"
+      "outOfStock": "स्टॉक में नहीं",
+      "price_plain": "रेट",
+      "price_inclGst": "रेट (GST सहित)",
+      "price_plusGst": "रेट (+ GST)"
     },
     "home": "होम",
     "allProducts": "प्रोडक्ट्स",

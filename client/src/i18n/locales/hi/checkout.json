@@ -14,7 +14,10 @@
     "selectAddress": "कृपया डिलीवरी का पता चुनें",
     "cityMismatch": "कार्ट में {{cartCity}} का सामान है, लेकिन डिलीवरी का पता {{addressCity}} में है। कृपया कार्ट खाली करें या {{cartCity}} का पता चुनें।",
     "undeliverable_one": "आपके कार्ट का {{count}} आइटम चुने गए पते पर डिलीवर नहीं हो सकता",
-    "undeliverable_other": "आपके कार्ट के {{count}} आइटम चुने गए पते पर डिलीवर नहीं हो सकते"
+    "undeliverable_other": "आपके कार्ट के {{count}} आइटम चुने गए पते पर डिलीवर नहीं हो सकते",
+    "priceChanged": "चेकआउट खोलने के बाद कीमतें बदल गई हैं। नया कुल देखें और फिर से ऑर्डर करें।",
+    "pricingNotReady": "कीमतें लोड हो रही हैं। कृपया थोड़ा रुकें।",
+    "belowMinimum": "न्यूनतम ऑर्डर ₹{{minimum}} का है।"
   },
   "deliveryHours": {
     "title": "हम आपका ऑर्डर ले रहे हैं, लेकिन अभी डिलीवरी का समय नहीं है",
@@ -84,69 +87,17 @@
     "platformFee": "प्लेटफ़ॉर्म फ़ीस",
     "total": "कुल",
     "updatingPrices": "कीमत अपडेट हो रही है...",
-    "gstIncludedHint": "दिखाई गई कीमत फाइनल है (GST शामिल)। पूरा हिसाब देखने के लिए \"मुझे GST बिल चाहिए\" पर टिक करें।"
+    "gstIncludedHint": "दिखाई गई कीमत फाइनल है (GST शामिल)। पूरा हिसाब देखने के लिए \"मुझे GST बिल चाहिए\" पर टिक करें।",
+    "priceChanged": "{{name}} की कीमत बदली: ₹{{from}} → ₹{{to}}",
+    "appFirstOrder": "ऐप के पहले ऑर्डर पर छूट"
   },
   "gst": {
     "needInvoice": "मुझे GST बिल चाहिए",
     "needInvoiceHint": "GST का पूरा हिसाब देखने और सैंपल बिल बनाने के लिए इसे टिक करें।",
-    "previewSample": "सैंपल बिल देखें"
-  },
-  "sample": {
-    "title": "टैक्स बिल",
-    "subtitle": "सैंपल बिल - सिर्फ देखने के लिए",
-    "from": "भेजने वाला",
-    "companyName": "आपकी कंपनी का नाम",
-    "customerName": "ग्राहक का नाम",
-    "addressLine1": "पता लाइन 1",
-    "area": "इलाका",
-    "city": "शहर",
-    "invoiceNumber": "बिल नंबर",
-    "rate": "रेट",
-    "amount": "राशि",
-    "base": "बेस",
-    "gstAmount": "GST राशि",
-    "totalAmount": "कुल राशि",
-    "noteLabel": "ध्यान दें",
-    "note": "यह सिर्फ देखने के लिए सैंपल बिल है। असली बिल ऑर्डर कन्फर्म होने के बाद बनेगा, जिसमें बिल नंबर, अधिकृत हस्ताक्षर और मुहर जैसी जानकारी होगी।"
-  },
-  "invoice": {
-    "title": "GST टैक्स बिल",
-    "close": "बंद करें",
-    "tagline": "बिल्डिंग मटीरियल का ऑनलाइन प्लेटफ़ॉर्म",
-    "addressLabel": "पता",
-    "emailLabel": "ईमेल",
-    "phoneLabel": "फ़ोन",
-    "taxInvoice": "टैक्स बिल",
-    "details": "बिल की जानकारी",
-    "number": "बिल नंबर",
-    "date": "बिल की तारीख",
-    "paymentMethod": "भुगतान का तरीका",
-    "paymentStatus": "भुगतान की स्थिति",
-    "payOnDelivery": "डिलीवरी पर भुगतान",
-    "billTo": "बिल किसके नाम",
-    "landmark": "लैंडमार्क",
-    "table": {
-      "sno": "क्र.सं.",
-      "description": "आइटम का विवरण",
-      "qty": "मात्रा",
-      "unit": "यूनिट",
-      "rate": "रेट (₹)",
-      "amount": "राशि (₹)"
-    },
-    "taxableAmount": "टैक्स योग्य राशि (बेस)",
-    "subtotalIncGst": "सब-टोटल (GST सहित)",
-    "deliveryCharges": "डिलीवरी चार्ज",
-    "platformFee": "प्लेटफ़ॉर्म फ़ीस",
-    "appFirstOrder": "ऐप के पहले ऑर्डर पर छूट",
-    "grandTotal": "कुल योग",
-    "amountInWords": "कुल राशि (शब्दों में)",
-    "terms": "नियम और शर्तें",
-    "customerSignature": "ग्राहक के हस्ताक्षर",
-    "forCompany": "CharDeevaari की ओर से",
-    "authorizedSignatory": "अधिकृत हस्ताक्षरकर्ता",
-    "footer": "यह कंप्यूटर से बना बिल है। किसी भी सवाल के लिए हमारी सपोर्ट टीम से संपर्क करें।",
-    "generatedOn": "बनाने की तारीख",
-    "download": "बिल डाउनलोड / प्रिंट करें"
+    "previewSample": "सैंपल बिल देखें",
+    "buyerGstin": "आपका GSTIN (वैकल्पिक, बिज़नेस खरीद के लिए)",
+    "buyerGstinHint": "15 अक्षर का GSTIN, आपके टैक्स इनवॉइस पर छपेगा",
+    "invalidGstin": "सही 15 अक्षर का GSTIN लिखें या खाली छोड़ें"
   },
   "address": {
     "addTitle": "नया पता जोड़ें",

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { orderAPI, abandonedCartAPI } from '../../services/api';
 import api from '../../services/api';
+import { rupees, formatIstDate } from '../../utils/finance';
 import { ChartBarIcon, CurrencyRupeeIcon, ShoppingCartIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import {
   BarChart,
@@ -35,17 +36,18 @@ const statColors = {
   processingOrders: 'bg-orange-500',
 };
 
-function formatMonth({ year, month }) {
-  return `${year}-${String(month).padStart(2, '0')}`;
-}
+const STATUS_COLORS = {
+  pending: '#fbbf24',
+  approved: '#38bdf8',
+  assigned: '#60a5fa',
+  processing: '#fb923c',
+  shipped: '#2dd4bf',
+  delivered: '#a78bfa',
+  cancelled: '#f87171',
+};
 
 const Analytics = () => {
   const [searchDays, setSearchDays] = useState(30);
-
-  const { data: analytics } = useQuery({
-    queryKey: ['admin-analytics'],
-    queryFn: () => orderAPI.getAnalytics(),
-  });
 
   const { data: dashboard } = useQuery({
     queryKey: ['admin-dashboard'],
@@ -79,16 +81,10 @@ const Analytics = () => {
     queryFn: () => abandonedCartAPI.getAll({ limit: 10, isConverted: 'false' }),
   });
 
-  console.log('Analytics:', analytics);
-  console.log('Dashboard:', dashboard);
-  console.log('Search Terms:', searchTerms);
-  console.log('Popular Products:', popularProducts);
-  console.log('Calculator Usage:', calculatorUsage);
+  const statusCounts = dashboard?.statusCounts || {};
+  const allTime = dashboard?.earnings?.allTime || {};
 
-  // Use dashboard data for real-time metrics and analytics for historical data
-  const combinedData = { ...analytics, ...dashboard };
-
-  // Today's quick stats
+  // Today's quick stats (IST days; GMV = what customers paid for delivered lines)
   const todayStats = [
     {
       key: 'todaysOrders',
@@ -96,16 +92,16 @@ const Analytics = () => {
       value: dashboard?.summary?.todaysOrders || 0,
       icon: statIcons.totalOrders,
       color: 'bg-blue-500',
-      subtitle: `${dashboard?.summary?.weeklyOrders || 0} this week`,
+      subtitle: `${dashboard?.summary?.weeklyOrders || 0} in the last 7 days`,
       isToday: true
     },
     {
-      key: 'todaysRevenue',
-      name: "Today's Revenue",
-      value: `₹${(dashboard?.summary?.todaysRevenue || 0).toLocaleString()}`,
+      key: 'todaysGmv',
+      name: "Today's Delivered GMV",
+      value: rupees(dashboard?.earnings?.today?.codCollected),
       icon: statIcons.totalRevenue,
       color: 'bg-green-500',
-      subtitle: `₹${(dashboard?.summary?.weeklyRevenue || 0).toLocaleString()} this week`,
+      subtitle: `${rupees(dashboard?.earnings?.week?.codCollected)} in the last 7 days`,
       isToday: true
     },
     {
@@ -123,67 +119,66 @@ const Analytics = () => {
       value: dashboard?.summary?.activeThisWeek || 0,
       icon: statIcons.deliveredOrders,
       color: 'bg-purple-500',
-      subtitle: `${dashboard?.summary?.activeMerchants || 0} total active`
+      subtitle: `${dashboard?.summary?.approvedMerchants || 0} approved partners`
     }
   ];
 
-  // Pie chart data for order status (using analytics data)
-  const statusPieData = [
-    { name: 'Pending', value: analytics?.summary?.pendingOrders || 0, color: '#fbbf24' },
-    { name: 'Processing', value: analytics?.summary?.processingOrders || 0, color: '#fb923c' },
-    { name: 'Delivered', value: analytics?.summary?.deliveredOrders || 0, color: '#a78bfa' },
-  ];
+  // Orders (not lines) by status
+  const statusPieData = Object.entries(STATUS_COLORS)
+    .map(([status, color]) => ({
+      name: status.charAt(0).toUpperCase() + status.slice(1),
+      value: statusCounts[status] || 0,
+      color,
+    }))
+    .filter((d) => d.value > 0);
 
-  // Line chart data for revenue trend  
-  const monthlyLineData = (dashboard?.monthlyRevenue || []).map(m => ({
-    month: formatMonth(m._id),
-    revenue: m.revenue,
-  })).reverse();
+  // Monthly trend (last 6 IST months), delivered lines only
+  const monthlyRevenue = (dashboard?.monthlyTrend || []).map(m => ({
+    month: m.month,
+    gmv: m.codCollected,
+    netEarnings: m.netEarnings,
+    orders: m.orders,
+  }));
+  const monthlyLineData = monthlyRevenue;
 
-  // All-time analytics stats
+  // All-time stats: order counts by status, money from delivered lines only
   const stats = [
     {
       key: 'totalOrders',
       name: 'Total Orders',
-      value: analytics?.summary?.totalOrders || 0,
+      value: Object.values(statusCounts).reduce((s, n) => s + n, 0),
       icon: statIcons.totalOrders,
       color: statColors.totalOrders,
     },
     {
       key: 'deliveredOrders',
       name: 'Delivered Orders',
-      value: analytics?.summary?.deliveredOrders || 0,
+      value: statusCounts.delivered || 0,
       icon: statIcons.deliveredOrders,
       color: statColors.deliveredOrders,
     },
     {
       key: 'pendingOrders',
-      name: 'Pending Orders',
-      value: analytics?.summary?.pendingOrders || 0,
+      name: 'Open Orders',
+      value: ['pending', 'approved', 'assigned', 'processing', 'shipped'].reduce((s, k) => s + (statusCounts[k] || 0), 0),
       icon: statIcons.pendingOrders,
       color: statColors.pendingOrders,
     },
     {
-      key: 'processingOrders',
-      name: 'Processing Orders',
-      value: analytics?.summary?.processingOrders || 0,
-      icon: statIcons.processingOrders,
+      key: 'gmv',
+      name: 'Delivered GMV',
+      value: rupees(allTime.codCollected),
+      icon: statIcons.totalRevenue,
       color: statColors.processingOrders,
     },
     {
-      key: 'totalRevenue',
-      name: 'Total Revenue',
-      value: `₹${(analytics?.summary?.totalRevenue || 0).toLocaleString()}`,
+      key: 'netEarnings',
+      name: 'Net Earnings (excl. GST)',
+      value: rupees(allTime.netEarnings),
       icon: statIcons.totalRevenue,
       color: statColors.totalRevenue,
     },
   ];
-
-  const monthlyRevenue = (dashboard?.monthlyRevenue || []).map(m => ({
-    month: formatMonth(m._id),
-    revenue: m.revenue,
-    orders: m.orders,
-  })).reverse();
 
   return (
     <div className="min-h-screen bg-gray-50 py-8">
@@ -267,8 +262,8 @@ const Analytics = () => {
               <YAxis />
               <Tooltip />
               <Legend />
-              <Bar dataKey="revenue" fill="#22c55e" name="Revenue" />
-              <Bar dataKey="orders" fill="#3b82f6" name="Orders" />
+              <Bar dataKey="gmv" fill="#22c55e" name="Delivered GMV (₹)" />
+              <Bar dataKey="orders" fill="#3b82f6" name="Delivered orders" />
             </BarChart>
           </ResponsiveContainer>
         )}
@@ -278,7 +273,7 @@ const Analytics = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Revenue Trend Line Chart */}
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-          <h2 className="text-lg font-semibold text-gray-900 mb-4">Revenue Trend (6 Months)</h2>
+          <h2 className="text-lg font-semibold text-gray-900 mb-4">Net Earnings Trend (6 Months)</h2>
           {monthlyLineData.length === 0 ? (
             <p className="text-gray-600">No data available</p>
           ) : (
@@ -287,9 +282,9 @@ const Analytics = () => {
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="month" />
                 <YAxis />
-                <Tooltip formatter={(value) => [`₹${value.toLocaleString()}`, 'Revenue']} />
+                <Tooltip formatter={(value) => [rupees(value), 'Net earnings']} />
                 <Legend />
-                <Line type="monotone" dataKey="revenue" stroke="#22c55e" name="Revenue" strokeWidth={3} />
+                <Line type="monotone" dataKey="netEarnings" stroke="#22c55e" name="Net earnings" strokeWidth={3} />
               </LineChart>
             </ResponsiveContainer>
           )}
@@ -345,8 +340,8 @@ const Analytics = () => {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="font-bold text-green-600">₹{product.totalRevenue.toLocaleString()}</p>
-                    <p className="text-xs text-gray-500">Revenue</p>
+                    <p className="font-bold text-green-600">{rupees(product.gmv)}</p>
+                    <p className="text-xs text-gray-500">Delivered value</p>
                   </div>
                 </div>
               ))
@@ -374,14 +369,14 @@ const Analytics = () => {
                       {index + 1}
                     </div>
                     <div>
-                      <p className="font-medium text-gray-900">{merchant.merchantInfo?.businessName || merchant.merchantInfo?.name || 'Unknown Merchant'}</p>
-                      <p className="text-sm text-gray-600">{merchant.merchantInfo?.name || 'Unknown Contact'}</p>
-                      <p className="text-xs text-gray-500">{merchant.totalOrders} orders completed</p>
+                      <p className="font-medium text-gray-900">{merchant.businessName || merchant.name || 'Unknown Merchant'}</p>
+                      <p className="text-sm text-gray-600">{merchant.name || 'Unknown Contact'}</p>
+                      <p className="text-xs text-gray-500">{merchant.deliveredOrders} orders delivered</p>
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="font-bold text-green-600">₹{merchant.totalRevenue.toLocaleString()}</p>
-                    <p className="text-xs text-gray-500">Revenue</p>
+                    <p className="font-bold text-green-600">{rupees(merchant.gmv)}</p>
+                    <p className="text-xs text-gray-500">Delivered value</p>
                   </div>
                 </div>
               ))
@@ -398,10 +393,10 @@ const Analytics = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           <div className="text-center p-4 bg-blue-50 rounded-lg">
             <div className="text-3xl font-bold text-blue-600 mb-2">
-              ₹{dashboard?.insights?.averageOrderValue || 0}
+              {rupees(dashboard?.insights?.averageOrderValue)}
             </div>
             <p className="text-sm font-medium text-gray-700">Average Order Value</p>
-            <p className="text-xs text-gray-500">Per transaction</p>
+            <p className="text-xs text-gray-500">Delivered GMV ÷ delivered orders</p>
           </div>
           
           <div className="text-center p-4 bg-green-50 rounded-lg">
@@ -409,7 +404,7 @@ const Analytics = () => {
               {dashboard?.insights?.merchantUtilization || 0}%
             </div>
             <p className="text-sm font-medium text-gray-700">Merchant Utilization</p>
-            <p className="text-xs text-gray-500">Active vs total</p>
+            <p className="text-xs text-gray-500">Approved partners with orders in 7 days</p>
           </div>
           
           <div className="text-center p-4 bg-yellow-50 rounded-lg">
@@ -453,12 +448,12 @@ const Analytics = () => {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     <div>
-                      <div className="font-medium">{order.customerId?.name || order.customerName}</div>
+                      <div className="font-medium">{order.customerName}</div>
                       <div className="text-gray-500">{order.customerPhone}</div>
                     </div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900">
-                    ₹{order.totalAmount?.toLocaleString()}
+                    {rupees(order.totalAmount)}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className={`px-3 py-1 text-xs font-semibold rounded-full ${
@@ -472,9 +467,9 @@ const Analytics = () => {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     <div>
-                      <div>{new Date(order.createdAt).toLocaleDateString()}</div>
+                      <div>{formatIstDate(order.createdAt)}</div>
                       <div className="text-xs text-gray-400">
-                        {new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {new Date(order.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
                       </div>
                     </div>
                   </td>

@@ -11,9 +11,13 @@
 /**
  * Clean a single order object
  * @param {Object} order - Raw order object from database
+ * @param {{role?: string, id?: string}} [viewer] - Who receives it. Payout data (merchant cost,
+ *   platform commission, net payout) is platform-internal: admin sees every merchantPayouts entry,
+ *   a merchant only its own entry (as merchantPayout) plus its own lines and their totals, anyone
+ *   else (customers, unspecified) none.
  * @returns {Object} - Cleaned order object
  */
-function cleanOrderObject(order) {
+function cleanOrderObject(order, viewer = {}) {
   if (!order) return null;
 
   // Convert to plain object if it's a Mongoose document
@@ -93,6 +97,13 @@ function cleanOrderObject(order) {
         bulkDiscountPerUnit: item.bulkDiscountPerUnit || 0, // ₹/unit bulk-tier discount already in unitPrice
         itemStatus: item.itemStatus, // Keep for UI status display
         routing: item.routing || 'unassigned', // area | zone | unassigned (placement routing)
+        variantLabel: item.variantLabel || undefined,
+        gstRate: item.gstRate, // effective rate charged on this line (invoices)
+        gstType: item.gstType,
+        gstAmount: item.gstAmount,
+        hsnCode: item.hsnCode || undefined,
+        assignedMerchantName: item.assignedMerchantName || undefined, // supplying partner ("fulfilled by" on bills)
+        deliveredAt: formatDate(item.deliveredAt) || undefined,
       };
 
       // Handle productId (could be populated)
@@ -149,7 +160,6 @@ function cleanOrderObject(order) {
     paymentMethod: orderObj.paymentMethod,
     expectedDeliveryDate: formatDate(orderObj.expectedDeliveryDate),
     actualDeliveryDate: formatDate(orderObj.actualDeliveryDate),
-    merchantPayouts: orderObj.merchantPayouts, // Stored payout data (locked in at acceptance)
     statusHistory: cleanStatusHistory(orderObj.statusHistory),
     lifecycle: cleanLifecycle(orderObj.lifecycle),
     createdAt: formatDate(orderObj.createdAt), // Keep for UI sorting/display
@@ -200,14 +210,29 @@ function cleanOrderObject(order) {
     cleanedOrder.customerArea = orderObj.customerArea;
   }
 
-  // Preserve merchant payout data (for merchant views)
-  if (orderObj.merchantPayout) {
-    cleanedOrder.merchantPayout = orderObj.merchantPayout;
-  }
-
   // Preserve platform fee
   if (orderObj.platformFee !== undefined) {
     cleanedOrder.platformFee = orderObj.platformFee;
+  }
+
+  if (orderObj.gstInvoiceRequested) {
+    cleanedOrder.gstInvoiceRequested = true;
+    cleanedOrder.buyerGstin = orderObj.buyerGstin || '';
+  }
+
+  if (orderObj.areaId) cleanedOrder.areaId = cleanObjectId(orderObj.areaId);
+  if (orderObj.invoiceSnapshot) cleanedOrder.invoiceSnapshot = orderObj.invoiceSnapshot;
+
+  // GST mode/totals for bills; the merchant/platform split (reveals the margin) is admin-only
+  if (orderObj.gstBreakdown) {
+    const { merchantGST, platformGST, ...publicGst } = orderObj.gstBreakdown;
+    cleanedOrder.gstBreakdown = viewer.role === 'admin' ? orderObj.gstBreakdown : publicGst;
+  }
+
+  if (viewer.role === 'admin') {
+    cleanedOrder.merchantPayouts = orderObj.merchantPayouts; // Stored payout data (locked in at acceptance)
+  } else if (viewer.role === 'merchant' && viewer.id) {
+    scopeToMerchant(cleanedOrder, orderObj, String(viewer.id));
   }
 
   // Remove undefined and null values
@@ -220,38 +245,100 @@ function cleanOrderObject(order) {
   return cleanedOrder;
 }
 
+const idOf = (v) => (v && v._id ? String(v._id) : v ? String(v) : null);
+
+/**
+ * Lifecycle as a merchant may see it: only events about the order as a whole or about its own
+ * lines/assignments, with no request data, IPs, contact details, totals or other parties' names.
+ */
+function merchantLifecycle(orderObj, merchantId) {
+  const ownItemIds = new Set((orderObj.items || [])
+    .filter(i => idOf(i.assignedMerchantId) === merchantId).map(i => String(i._id)));
+  const isOwn = (e) => {
+    const m = e.metadata || {};
+    if (m.merchantId != null) return idOf(m.merchantId) === merchantId;
+    const ids = [m.itemId, ...(Array.isArray(m.itemIds) ? m.itemIds : [])].filter(Boolean).map(String);
+    if (ids.length) return ids.some(id => ownItemIds.has(id));
+    return idOf(e.triggeredBy?.userId) === merchantId || ['order_created', 'order_cancelled'].includes(e.eventType);
+  };
+  return (orderObj.lifecycle || []).filter(e => e.eventType && isOwn(e)).map(e => ({
+    eventType: e.eventType,
+    timestamp: e.timestamp ? new Date(e.timestamp).toISOString() : null,
+    byYou: idOf(e.triggeredBy?.userId) === merchantId,
+    userType: e.triggeredBy?.userType
+  }));
+}
+
+/**
+ * Lifecycle for the GET /:orderId/lifecycle endpoint: admin gets the raw events; a merchant the
+ * merchantLifecycle view; a customer its own order's events without request data/IPs/merchant contacts.
+ */
+function lifecycleForViewer(orderObj, viewer = {}) {
+  if (viewer.role === 'admin') return orderObj.lifecycle || [];
+  if (viewer.role === 'merchant') return merchantLifecycle(orderObj, String(viewer.id));
+  return (orderObj.lifecycle || []).filter(e => e.eventType).map(e => ({
+    eventType: e.eventType,
+    timestamp: e.timestamp ? new Date(e.timestamp).toISOString() : null,
+    eventDescription: e.eventDescription,
+    userType: e.triggeredBy?.userType
+  }));
+}
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+/**
+ * Merchant view: only this merchant's lines, its own payout entry, and money totals for its
+ * share (the customer's whole bill and other merchants' figures stay hidden).
+ */
+function scopeToMerchant(cleanedOrder, orderObj, merchantId) {
+  cleanedOrder.items = cleanedOrder.items.filter(i => idOf(i.assignedMerchantId) === merchantId);
+  const payout = (orderObj.merchantPayout && idOf(orderObj.merchantPayout.merchantId) === merchantId)
+    ? orderObj.merchantPayout
+    : (orderObj.merchantPayouts || []).find(p => idOf(p.merchantId) === merchantId);
+  if (payout) cleanedOrder.merchantPayout = payout;
+  else delete cleanedOrder.merchantPayout;
+  cleanedOrder.lifecycle = merchantLifecycle(orderObj, merchantId);
+
+  const itemsTotal = round2(cleanedOrder.items
+    .filter(i => i.itemStatus !== 'cancelled')
+    .reduce((sum, i) => sum + (i.totalPrice || 0), 0));
+  cleanedOrder.subtotal = itemsTotal;
+  cleanedOrder.totalAmount = payout ? payout.codCollectionAmount : itemsTotal;
+  delete cleanedOrder.subtotalBeforeGST;
+  delete cleanedOrder.tax;
+  delete cleanedOrder.deliveryCharge;
+  delete cleanedOrder.platformFee;
+  delete cleanedOrder.appFirstOrderDiscount;
+  delete cleanedOrder.gstBreakdown;
+}
+
 /**
  * Clean an array of order objects
  * @param {Array} orders - Array of raw order objects
+ * @param {{role?: string, id?: string}} [viewer]
  * @returns {Array} - Array of cleaned order objects
  */
-function cleanOrderArray(orders) {
+function cleanOrderArray(orders, viewer = {}) {
   if (!Array.isArray(orders)) return [];
-  return orders.map(order => cleanOrderObject(order)).filter(order => order !== null);
+  return orders.map(order => cleanOrderObject(order, viewer)).filter(order => order !== null);
 }
 
 /**
  * Clean order response data (handles both single orders and paginated responses)
  * @param {Object} responseData - Response data from API
  * @param {Object} options - Cleanup options
- * @param {boolean} options.preserveInternal - Whether to preserve internal fields for system use
+ * @param {{role?: string, id?: string}} [options.viewer] - Recipient (scopes payout data, see cleanOrderObject)
  * @returns {Object} - Cleaned response data
  */
 function cleanOrderResponse(responseData, options = {}) {
   if (!responseData) return null;
 
-  const { preserveInternal = false } = options;
-
-  // For internal system use, preserve some fields that external APIs should not see
-  if (preserveInternal) {
-    return responseData; // Return unmodified for internal operations
-  }
+  const { viewer = {} } = options;
 
   // Handle single order response
   if (responseData.order) {
     return {
       ...responseData,
-      order: cleanOrderObject(responseData.order)
+      order: cleanOrderObject(responseData.order, viewer)
     };
   }
 
@@ -259,17 +346,17 @@ function cleanOrderResponse(responseData, options = {}) {
   if (responseData.orders) {
     return {
       ...responseData,
-      orders: cleanOrderArray(responseData.orders)
+      orders: cleanOrderArray(responseData.orders, viewer)
     };
   }
 
   // Handle direct array of orders
   if (Array.isArray(responseData)) {
-    return cleanOrderArray(responseData);
+    return cleanOrderArray(responseData, viewer);
   }
 
   // Handle single order object
-  return cleanOrderObject(responseData);
+  return cleanOrderObject(responseData, viewer);
 }
 
 /**
@@ -281,99 +368,10 @@ function getInternalOrderData(orderData) {
   return orderData;
 }
 
-/**
- * Recalculate and update merchantPayouts for existing orders
- * Use this utility to fix orders that were created before the full payout storage was implemented
- * @returns {Promise<Object>} - Results of recalculation (updated count, skipped count, errors)
- */
-async function recalculateMerchantPayouts() {
-  const Order = require('../models/Order');
-  const { calculateMerchantPayout } = require('./merchantPayoutUtils');
-
-  console.log('🔄 Recalculating merchant payouts for all orders...');
-  console.log('   This will update orders to include complete payout data\n');
-
-  try {
-    const orders = await Order.find({
-      orderStatus: { $in: ['assigned', 'processing', 'shipped', 'delivered'] },
-      'merchantPayouts.0': { $exists: true }
-    });
-
-    console.log(`   Found ${orders.length} orders with merchant payouts\n`);
-
-    let updated = 0;
-    let skipped = 0;
-    let errors = 0;
-
-    for (const order of orders) {
-      let modified = false;
-
-      try {
-        for (let i = 0; i < order.merchantPayouts.length; i++) {
-          const existingPayout = order.merchantPayouts[i];
-
-          // Skip if already has new fields
-          if (existingPayout.platformGSTShare !== undefined &&
-              existingPayout.merchantGSTShare !== undefined &&
-              existingPayout.gstMode !== undefined) {
-            console.log(`   ⏭️  Skipped order ${order.orderNumber} - already has complete payout data`);
-            skipped++;
-            continue;
-          }
-
-          // Recalculate payout with current data
-          const newPayout = await calculateMerchantPayout(order, existingPayout.merchantId);
-
-          if (newPayout) {
-            // Update payout with all fields
-            order.merchantPayouts[i] = {
-              ...existingPayout.toObject(),
-              // Add missing GST breakdown fields
-              merchantGSTShare: newPayout.merchantGSTShare || 0,
-              platformGSTShare: newPayout.platformGSTShare || 0,
-              platformDeliveryShare: newPayout.platformDeliveryShare || 0,
-              platformPromoShare: newPayout.platformPromoShare || 0,
-              // Add missing GST metadata
-              gstMode: newPayout.gstMode || 'no-gst',
-              isDummyGST: newPayout.isDummyGST || false,
-              // Update settlement amounts with complete calculations
-              amountOwePlatform: newPayout.amountOwePlatform,
-              netPayout: newPayout.netPayout,
-              codCollectionAmount: newPayout.codCollectionAmount,
-              // Add missing metadata
-              merchantSharePercent: newPayout.merchantSharePercent || existingPayout.merchantSharePercent
-            };
-            modified = true;
-          }
-        }
-
-        if (modified) {
-          await order.save();
-          updated++;
-          console.log(`   ✅ Updated order ${order.orderNumber}`);
-        }
-      } catch (error) {
-        errors++;
-        console.error(`   ❌ Error updating order ${order.orderNumber}:`, error.message);
-      }
-    }
-
-    console.log(`\n✅ Recalculation complete!`);
-    console.log(`   Updated: ${updated} orders`);
-    console.log(`   Skipped: ${skipped} orders (already complete)`);
-    console.log(`   Errors: ${errors} orders`);
-
-    return { updated, skipped, errors, total: orders.length };
-  } catch (error) {
-    console.error('❌ Fatal error during recalculation:', error);
-    throw error;
-  }
-}
-
 module.exports = {
+  lifecycleForViewer,
   cleanOrderObject,
   cleanOrderArray,
   cleanOrderResponse,
-  getInternalOrderData,
-  recalculateMerchantPayouts
+  getInternalOrderData
 };

@@ -28,6 +28,11 @@
     "toast": {
       "cancelled": "Order cancelled successfully",
       "cancelFailed": "Failed to cancel order"
+    },
+    "pager": {
+      "prev": "Newer",
+      "next": "Older",
+      "page": "Page {{page}} of {{pages}}"
     }
   },
   "eta": {
@@ -54,7 +59,7 @@
   "price": {
     "title": "Price Breakdown",
     "taxable": "Taxable Amount (Base)",
-    "gst": "GST (18%)",
+    "gst": "GST",
     "subtotalIncGst": "Subtotal (Inc. GST)",
     "subtotal": "Subtotal",
     "tax": "Tax",
@@ -99,7 +104,7 @@
     "loadError": "Error loading order: {{message}}",
     "notFound": "Order not found",
     "placedOn": "Placed on {{date}}",
-    "itemLine": "{{quantity}} x ₹{{price}} per {{unit}}",
+    "itemLine": "{{quantity}} x {{price}} per {{unit}}",
     "summary": "Order Summary",
     "shipping": "Shipping Information",
     "name": "Name",
@@ -117,24 +122,9 @@
     "instructions": "Instructions:",
     "itemsCount": "Order Items ({{count}})",
     "gst": {
-      "enterEmail": "Please enter email address",
-      "enterWhatsapp": "Please enter WhatsApp number",
-      "sentEmail": "GST invoice sent to {{email}}",
-      "sentWhatsapp": "GST invoice sent to WhatsApp: {{number}}",
-      "sendFailed": "Failed to send GST invoice",
       "requested": "Customer requested GST invoice",
-      "actions": "GST Invoice Actions",
       "preview": "Preview GST Invoice",
-      "sendManually": "Send GST Invoice Manually",
-      "viaEmail": "Send via Email",
-      "viaWhatsapp": "Send via WhatsApp",
-      "sending": "Sending...",
-      "send": "Send",
-      "default": "Default: {{value}}",
-      "noEmail": "No email",
-      "noPhone": "No phone",
-      "noteLabel": "Note:",
-      "note": "This is a manual send feature. The GST invoice will be generated and sent to the specified email or WhatsApp number. Make sure the contact details are correct before sending."
+      "previewBill": "Preview Bill"
     }
   },
   "lifecycle": {

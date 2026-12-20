@@ -242,14 +242,32 @@ export interface GstBreakdown {
   platformGST: number;
   totalGST: number;
   isDummyGST?: boolean;
+  /** GST on the platform fee (₹), included in platformFee. */
+  platformFeeGST?: number;
   cgst?: number;
   sgst?: number;
   [key: string]: unknown;
 }
 
+/** Priced cart line from calculate-cart-totals (server prices; gstRate is the effective rate). */
+export interface CartTotalsLine {
+  productId: string;
+  productName: string;
+  variantLabel?: string | null;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  bulkDiscountPerUnit?: number;
+  gstRate?: number;
+  /** Line GST computed once at pricing. */
+  gstAmount?: number;
+  unit?: string;
+  hsnCode?: string;
+}
+
 export interface CartTotals {
   success?: boolean;
-  items?: { productId: string; productName: string; quantity: number; unitPrice: number; totalPrice: number }[];
+  items?: CartTotalsLine[];
   subtotalBeforeGST: number;
   subtotal: number;
   tax: number;
@@ -258,10 +276,13 @@ export interface CartTotals {
   /** Server-applied app first-order discount (₹); already deducted from totalAmount. */
   appFirstOrderDiscount?: number;
   totalAmount: number;
+  /** Goods value (incl. GST) is below AppSettings.minimumOrderValue; the server refuses such orders. */
+  belowMinimumOrder?: boolean;
+  minimumOrderValue?: number;
   gstBreakdown?: GstBreakdown;
   deliverySplit?: Record<string, unknown>;
-  platformFeeBreakdown?: Record<string, unknown>;
-  breakdown?: Record<string, unknown>;
+  platformFeeBreakdown?: { base?: number; gst?: number; total?: number };
+  breakdown?: { gstMode?: GstType; gstDisplayMode?: string; minimumOrderValue?: number; [key: string]: unknown };
 }
 
 /** GET /orders/app-offer — ₹`amount` off the first app order with items subtotal ≥ `minSubtotal`. */
@@ -286,8 +307,13 @@ export interface OrderItem {
   variantLabel?: string | null;
   gstRate?: number;
   gstType?: GstType;
+  hsnCode?: string;
+  /** Line GST computed once at pricing (orders placed since the GST rounding fix). */
+  gstAmount?: number;
   itemStatus: OrderStatus;
   assignedMerchantName?: string;
+  /** Populated partner ({ businessName, name }) on cleaned orders. */
+  assignedMerchantId?: string | { _id?: string; businessName?: string; name?: string };
 }
 
 export interface OrderStatusHistoryEntry {
@@ -322,6 +348,11 @@ export interface Order {
   paymentStatus: PaymentStatus;
   paymentMethod: 'cod' | 'online' | 'bank-transfer';
   requireGSTBill?: boolean;
+  /** Customer asked for a GST tax invoice; buyerGstin is their 15-character GSTIN. */
+  gstInvoiceRequested?: boolean;
+  buyerGstin?: string;
+  /** Seller details as printed when the order was placed (AppSettings.invoiceInfo snapshot). */
+  invoiceSnapshot?: InvoiceInfo;
   deliveryInstructions?: string;
   expectedDeliveryDate?: string;
   actualDeliveryDate?: string;
@@ -358,13 +389,15 @@ export interface CreateOrderInput {
   deliveryInstructions?: string;
   deliveryLocation?: { coordinates: [number, number]; address?: unknown; isCurrentLocation?: boolean } | null;
   addressId: string;
-  areaId?: string;
-  requireGSTBill?: boolean;
+  gstInvoiceRequested: boolean;
+  buyerGstin: string;
   items: CreateOrderItemInput[];
   subtotal: number;
   tax: number;
   deliveryCharge: number;
   totalAmount: number;
+  /** Total the customer saw at checkout; the server answers 409 PRICE_CHANGED when it differs. */
+  expectedTotalAmount: number;
 }
 
 export interface CreateOrderResponse {
@@ -414,6 +447,17 @@ export interface PublicSettings {
   callOrderPhone: string;
   /** Base 4 areas + areas with an approved partner; may be missing on older servers. */
   servedAreas?: string[];
+  /** Seller block for bills (AppSettings.invoiceInfo). Blank gstin ⇒ bill of supply. */
+  invoiceInfo?: InvoiceInfo;
+}
+
+export interface InvoiceInfo {
+  legalName: string;
+  address: string;
+  gstin: string;
+  stateCode: string;
+  stateName: string;
+  phone: string;
 }
 
 export type BannerCtaType = 'none' | 'products' | 'category' | 'product' | 'url' | 'whatsapp' | 'calculator';

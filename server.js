@@ -53,6 +53,7 @@ app.use('/api/products', require('./routes/products'));
 app.use('/api/product-excel', require('./routes/productExcel'));
 app.use('/api/orders', require('./routes/orders'));
 app.use('/api/platform-earnings', require('./routes/platformEarnings'));
+app.use('/api/settlements', require('./routes/settlements'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/addresses', require('./routes/addresses'));

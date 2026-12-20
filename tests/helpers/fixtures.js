@@ -25,7 +25,6 @@ async function setGSTMode(gstMode) {
       $set: {
         gstMode,
         splitGSTEnabled: true,
-        priceDisplayMode: 'admin',
         platformFeeRate: 0.0236, // 2.36%
         'deliveryConfig.type': 'fixed',
         'deliveryConfig.fixedCharge': 0,

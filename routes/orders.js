@@ -6,14 +6,19 @@ const Merchant = require('../models/Merchant');
 const Address = require('../models/Address');
 const { verifyToken, requireCustomer, requireMerchant, requireMerchantOrAdmin, requireAdmin, optionalAuth } = require('../middleware/auth');
 const MerchantProduct = require('../models/MerchantProduct');
-const { getPricingCalculator, applyBulkTier, combinedQuantities, resolveAreaPrice, resolvePricingAreaId } = require('../utils/pricingUtils');
-const { planAreaRouting } = require('../utils/areaRouting');
+const Area = require('../models/Area');
+const { getPricingCalculator, combinedQuantities, resolvePricingAreaId, merchantUnitCost, recalculateOrderTotals } = require('../utils/pricingUtils');
+const { syncMerchantPayouts, calculateMerchantPayout } = require('../utils/merchantPayoutUtils');
+const {
+  planAreaRouting, deliveryAddressForArea, availableLineStock, cheapestMerchantPrice, carriedInArea,
+  pickRoutedMerchant, merchantServesOrder, resolveDeliveryAreaId
+} = require('../utils/areaRouting');
 const { isProductAvailable } = require('../utils/productAvailability');
 const OrderLogService = require('../services/OrderLogService');
 const AbandonedCartService = require('../services/AbandonedCartService');
 const EmailService = require('../services/EmailService');
 const MSG91Service = require('../services/MSG91Service');
-const { cleanOrderResponse } = require('../utils/orderCleanup');
+const { cleanOrderResponse, lifecycleForViewer } = require('../utils/orderCleanup');
 const {
   APP_FIRST_ORDER_DISCOUNT,
   APP_FIRST_ORDER_MIN_SUBTOTAL,
@@ -23,6 +28,316 @@ const {
 } = require('../utils/appFirstOrderOffer');
 
 const router = express.Router();
+
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const idStr = (v) => (v && v._id ? String(v._id) : v ? String(v) : null);
+
+// Indian GSTIN: 2-digit state code, 10-char PAN, entity number, 'Z', checksum
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+/** Response scoping for cleanOrderResponse (payout data is admin/own-merchant only). */
+const viewerOf = (req) => ({ role: req.user?.role, id: req.user ? String(req.user._id) : null });
+
+/** Error carrying an HTTP status for the route to return (business-rule failures, not 500s). */
+function httpError(status, message, extra = {}) {
+  return Object.assign(new Error(message), { status, extra });
+}
+
+/** Sends an httpError as its status; anything else as a generic 500 (never raw DB errors). */
+function sendError(res, error, logLabel) {
+  if (error.status) return res.status(error.status).json({ message: error.message, ...(error.extra || {}) });
+  console.error(`${logLabel}:`, error);
+  if (error.code === 11000) {
+    return res.status(409).json({ message: 'Could not save the order right now, please try again.' });
+  }
+  return res.status(500).json({ message: 'Server error' });
+}
+
+/**
+ * Price every cart line (shared by the checkout preview and order placement so both agree):
+ * product enabled and available in the delivery area, size valid (priceCartLine), stock for the
+ * size (lines of the same product+size combined) among merchants who can serve the area, and an
+ * estimated merchant cost (cheapest stocked merchant; the assigned merchant's cost is locked at assignment).
+ * @returns {Promise<{ lines: Object[], products: Object[] }>}
+ */
+async function priceOrderLines(items, { calc, areaId, cityId }) {
+  const gstMode = calc.settings.gstMode || 'no-gst';
+  const bulkQty = combinedQuantities(items);
+  const requestedBySize = new Map();
+  for (const item of items) {
+    const key = `${item.productId}|${item.variantLabel || ''}`;
+    requestedBySize.set(key, (requestedBySize.get(key) || 0) + Number(item.quantity));
+  }
+
+  const lines = [];
+  const products = [];
+  for (const item of items) {
+    const product = await Product.findById(item.productId).populate('category', 'name');
+    if (!product) throw httpError(400, `Product ${item.productId} not found`);
+    if (!product.enabled) throw httpError(400, `Product ${product.name} is not available`);
+    if (!(await isProductAvailable(product._id, areaId))) {
+      // Sold here but nobody has stock right now ≠ not sold in this area at all
+      if (await carriedInArea({ product, areaId })) {
+        throw httpError(400, `${product.name} is out of stock right now`, { outOfStock: true, productId: String(product._id) });
+      }
+      throw httpError(400, areaId ? `${product.name} is not available in your delivery area` : `${product.name} is not available`,
+        { notInArea: !!areaId, productId: String(product._id) });
+    }
+
+    const variantLabel = item.variantLabel || null;
+    let priced;
+    try {
+      priced = calc.priceCartLine({
+        product, variantLabel, quantity: Number(item.quantity),
+        tierQty: bulkQty.get(String(item.productId)), areaId, cityId
+      });
+    } catch (e) {
+      if (e.status) throw httpError(e.status, e.message);
+      throw e;
+    }
+
+    const requested = requestedBySize.get(`${item.productId}|${variantLabel || ''}`);
+    const available = await availableLineStock({ product, variantLabel, areaId });
+    if (available < requested) {
+      const name = variantLabel ? `${product.name} (${variantLabel})` : product.name;
+      throw httpError(400, `Insufficient stock for ${name}. Available: ${available}, Requested: ${requested}`);
+    }
+
+    const rawCost = await cheapestMerchantPrice({ productId: product._id, variantLabel });
+    const line = {
+      productId: product._id,
+      productName: variantLabel ? `${product.name} (${variantLabel})` : product.name,
+      quantity: Number(item.quantity),
+      unitPrice: priced.unitPrice,
+      totalPrice: priced.totalPrice,
+      gstRate: priced.gstRate,
+      gstType: priced.gstType,
+      gstAmount: priced.gstAmount,
+      bulkDiscountPerUnit: priced.bulkDiscountPerUnit,
+      sku: product.sku,
+      hsnCode: product.hsnCode || '',
+      unit: product.unit,
+      weight: product.weight || 0,
+      variantLabel
+    };
+    const cost = rawCost != null ? merchantUnitCost(rawCost, line, gstMode) : null;
+    if (cost != null) {
+      line.merchantUnitPrice = cost;
+      line.merchantTotalPrice = round2(cost * line.quantity);
+    }
+    lines.push(line);
+    products.push(product);
+  }
+  return { lines, products };
+}
+
+/**
+ * Merchants whose payout must not move when other lines change: every live line of theirs is
+ * delivered (cash already collected) — plus settlement-locked payouts, which syncMerchantPayouts keeps itself.
+ * Call BEFORE applying the change.
+ */
+function finishedMerchantIds(order) {
+  const byMerchant = new Map();
+  for (const item of order.items) {
+    const id = idStr(item.assignedMerchantId);
+    if (!id || item.itemStatus === 'cancelled') continue;
+    byMerchant.set(id, (byMerchant.get(id) ?? true) && item.itemStatus === 'delivered');
+  }
+  return [...byMerchant].filter(([, done]) => done).map(([id]) => id);
+}
+
+/**
+ * Re-price an order after lines were cancelled. Business rule: once placed, the customer's total
+ * never goes up. Goods/GST come from the remaining lines and the platform fee from the order's own
+ * stored rate (recalculateOrderTotals uses the order's pricing snapshot, never today's settings);
+ * the delivery fee is never raised (no fee added when the rest falls below free delivery); the
+ * platform-funded app promo is kept (capped at the goods). Payouts of merchants in `keep`
+ * (finished before this change) stay as they are; shares are spread over the others.
+ * A fully cancelled order keeps its original bill as a record; only its payouts are dropped. Mutates; caller saves.
+ */
+async function repriceAfterCancel(order, keep) {
+  const active = order.items.filter(i => i.itemStatus !== 'cancelled');
+  if (active.length) {
+    const totals = await recalculateOrderTotals(order);
+    const oldDelivery = Number(order.deliveryCharge) || 0;
+    const oldSplit = order.deliverySplit || {};
+    const delivery = Math.min(oldDelivery, totals.deliveryCharges);
+    const merchantDeliveryRatio = oldDelivery > 0
+      ? (Number(oldSplit.merchantShare) || 0) / oldDelivery
+      : (totals.deliveryCharges > 0 ? (Number(totals.deliverySplit?.merchantShare) || 0) / totals.deliveryCharges : 1);
+    const platformFee = Math.min(Number(order.platformFee) || 0, totals.platformFee || 0);
+    const promo = Math.min(Number(order.appFirstOrderDiscount) || 0, totals.goodsTotal);
+    const total = round2(totals.goodsTotal + delivery + platformFee - promo);
+
+    order.subtotal = totals.subtotal;
+    order.subtotalBeforeGST = totals.subtotalBeforeGST;
+    order.tax = totals.tax;
+    order.deliveryCharge = delivery;
+    order.deliverySplit = {
+      merchantShare: round2(delivery * merchantDeliveryRatio),
+      platformShare: round2(delivery - round2(delivery * merchantDeliveryRatio))
+    };
+    order.platformFee = platformFee;
+    if (totals.gstBreakdown) {
+      order.gstBreakdown = {
+        ...totals.gstBreakdown,
+        platformFeeGST: platformFee < (totals.platformFee || 0) ? (order.gstBreakdown?.platformFeeGST || 0) : totals.gstBreakdown.platformFeeGST,
+        mode: order.gstBreakdown?.mode || totals.gstBreakdown.mode
+      };
+    }
+    order.appFirstOrderDiscount = promo;
+    order.totalAmount = Math.min(Number(order.totalAmount) || total, total);
+  }
+  await syncMerchantPayouts(order, { keep });
+  // Only finished/settled merchants left: the bill is exactly what they collected (ΣCOD == total).
+  // If that's more than the re-priced total, the platform-funded promo shrinks to fit (never below 0).
+  const frozen = (merchantId) => keep.includes(merchantId) || merchantSettlementLocked(order, merchantId);
+  const hasOpenMerchant = active.some(i => i.assignedMerchantId && !frozen(idStr(i.assignedMerchantId)));
+  const allAssigned = active.every(i => i.assignedMerchantId);
+  if (active.length && allAssigned && !hasOpenMerchant) {
+    const collected = round2((order.merchantPayouts || []).reduce((s, p) => s + (Number(p.codCollectionAmount) || 0), 0));
+    const gap = round2(collected - order.totalAmount);
+    if (gap > 0) order.appFirstOrderDiscount = Math.max(0, round2((order.appFirstOrderDiscount || 0) - gap));
+    order.totalAmount = collected;
+  }
+}
+
+/** Size label of an order line; legacy lines without variantLabel carry it in the name: "Steel (8mm)". */
+function lineVariantLabel(item, merchantProduct) {
+  if (item.variantLabel) return item.variantLabel;
+  if (!merchantProduct?.variantPricing?.length) return null;
+  return item.productName?.match(/\(([^)]+)\)$/)?.[1] || null;
+}
+
+/**
+ * Atomically take qty from a merchant's stock for the line (the size's stock for sized products).
+ * @returns {Promise<boolean>} false when the merchant doesn't have that much
+ */
+async function deductMerchantStock(merchantProduct, variantLabel, qty) {
+  const res = variantLabel
+    ? await MerchantProduct.updateOne(
+      { _id: merchantProduct._id, variantPricing: { $elemMatch: { label: variantLabel, stock: { $gte: qty } } } },
+      { $inc: { 'variantPricing.$.stock': -qty } })
+    : await MerchantProduct.updateOne(
+      { _id: merchantProduct._id, stock: { $gte: qty } },
+      { $inc: { stock: -qty } });
+  return res.modifiedCount === 1;
+}
+
+/** Plain copy of what restoreLineStock needs (taken before the line changes). */
+const stockRef = (item) => ({
+  assignedMerchantId: idStr(item.assignedMerchantId),
+  productId: idStr(item.productId),
+  variantLabel: item.variantLabel || null,
+  productName: item.productName,
+  quantity: item.quantity
+});
+
+/** Give a line's quantity back to its merchant (the size's stock for sized products). */
+async function restoreLineStock(ref) {
+  if (!ref.assignedMerchantId) return;
+  const merchantProduct = await MerchantProduct.findOne({ merchantId: ref.assignedMerchantId, productId: ref.productId });
+  if (!merchantProduct) return;
+  const variantLabel = lineVariantLabel(ref, merchantProduct);
+  if (variantLabel) {
+    await MerchantProduct.updateOne(
+      { _id: merchantProduct._id, 'variantPricing.label': variantLabel },
+      { $inc: { 'variantPricing.$.stock': ref.quantity } });
+  } else {
+    await MerchantProduct.updateOne({ _id: merchantProduct._id }, { $inc: { stock: ref.quantity } });
+  }
+}
+
+/**
+ * Load → change → save one order with optimistic concurrency: the save only succeeds against the
+ * version that was read, otherwise the whole step is re-run on fresh data. `mutate` must only
+ * change the document; it returns { result, after } where `after` (stock moves etc.) runs once,
+ * only after the save succeeded — so a retry never repeats a side effect.
+ */
+async function updateOrderWithRetry(orderId, mutate, attempts = 8) {
+  for (let attempt = 1; ; attempt++) {
+    const order = await Order.findById(orderId);
+    if (!order) throw httpError(404, 'Order not found');
+    const { result, after } = (await mutate(order)) || {};
+    order.increment();
+    try {
+      await order.save();
+    } catch (error) {
+      if (error.name === 'VersionError' && attempt < attempts) continue;
+      throw error;
+    }
+    if (after) await after();
+    return { order, result };
+  }
+}
+
+/** The merchant payout of this line is already in a weekly settlement (frozen). */
+function merchantSettlementLocked(order, merchantId) {
+  if (!merchantId) return false;
+  const payout = (order.merchantPayouts || []).find(p => idStr(p.merchantId) === String(merchantId));
+  return !!payout && (['processing', 'settled'].includes(payout.settlementStatus) || !!payout.settlementId);
+}
+const lineSettlementLocked = (order, item) => merchantSettlementLocked(order, idStr(item.assignedMerchantId));
+
+const STATUS_RANK = { pending: 0, assigned: 1, processing: 2, shipped: 3, delivered: 4 };
+
+/**
+ * Why `status` can't be applied to the line, or null. Delivered/cancelled lines are final; a line
+ * must have a merchant before it can move along; merchants only move forward; lines whose payout
+ * is in a settlement are frozen.
+ */
+function itemTransitionError(order, item, status, role) {
+  const from = item.itemStatus;
+  if (from === status) return null;
+  if (from === 'delivered' || from === 'cancelled') return `Item is already ${from}`;
+  if (lineSettlementLocked(order, item)) return 'This item is part of a merchant settlement and can no longer be changed';
+  if (status === 'cancelled') return null;
+  if (status === 'pending') return 'An item cannot be moved back to pending';
+  if (!item.assignedMerchantId) return 'Assign a merchant to this item first';
+  if (role !== 'admin' && STATUS_RANK[status] < STATUS_RANK[from]) return `Item cannot go back from ${from} to ${status}`;
+  return null;
+}
+
+/** Lifecycle event for an item status change. */
+function itemStatusEvent(status, order) {
+  switch (status) {
+    case 'processing': return 'order_accepted';
+    case 'shipped': return 'order_shipped';
+    case 'delivered': return 'order_delivered';
+    case 'cancelled': return order.orderStatus === 'cancelled' ? 'order_cancelled' : 'item_cancelled';
+    default: return 'order_status_updated';
+  }
+}
+
+/**
+ * Apply validated item status changes to the document: delivery time; on cancel the order is
+ * re-priced (never upwards) and payouts rebuilt; on delivery only the payouts are refreshed (the
+ * bill stays as placed). Returns the stock to give back — run it only after the order saved.
+ * @returns {Promise<Array>} stockRef()s of cancelled assigned lines
+ */
+async function applyItemStatuses(order, changes) {
+  const keep = finishedMerchantIds(order);
+  const restores = [];
+  let cancelled = false;
+  let delivered = false;
+  for (const { item, status } of changes) {
+    if (item.itemStatus === status) continue;
+    if (status === 'cancelled') {
+      if (item.assignedMerchantId) restores.push(stockRef(item));
+      cancelled = true;
+    }
+    item.itemStatus = status;
+    if (status === 'delivered') {
+      item.deliveredAt = new Date();
+      order.actualDeliveryDate = item.deliveredAt;
+      delivered = true;
+    }
+  }
+  order.orderStatus = Order.deriveOrderStatus(order.items);
+  if (cancelled) await repriceAfterCancel(order, keep);
+  else if (delivered) await syncMerchantPayouts(order);
+  return restores;
+}
 
 /**
  * ---------------------------
@@ -42,162 +357,43 @@ router.post('/calculate-cart-totals', [
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
-    const { items, customerArea, addressId, areaId: requestedAreaId } = req.body;
+    const { items, addressId, deliveryAddressDetails, deliveryLocation, areaId: requestedAreaId } = req.body;
 
-    // Get pricing calculator with current settings
-    const pricingCalculator = await getPricingCalculator();
+    const calc = await getPricingCalculator();
 
-    // Get cityId from address for city-specific pricing
-    let cityId = null;
-    const address = addressId && req.user ? await Address.findById(addressId) : null;
-    if (address && address.city) {
-      const CityMaster = require('../models/CityMaster');
-      const cityMaster = await CityMaster.findOne({
-        cityName: { $regex: new RegExp(`^${address.city}$`, 'i') }
-      });
-      if (cityMaster) {
-        cityId = cityMaster._id.toString();
-      }
-    }
-    // Area for area-wise pricing: delivery address's area, else the client's areaId; none ⇒ default prices
-    const areaId = await resolvePricingAreaId({ address, areaId: requestedAreaId });
+    // Same area rule as POST /orders: the delivery address decides; the client's areaId is only a
+    // browsing estimate when no address is known yet (guest cart)
+    const savedAddress = addressId && req.user ? await Address.findOne({ _id: addressId, user: req.user._id }) : null;
+    const address = deliveryAddressForArea({ savedAddress, details: deliveryAddressDetails, location: deliveryLocation });
+    const areaId = address
+      ? await resolveDeliveryAreaId(address)
+      : await resolvePricingAreaId({ areaId: requestedAreaId });
+    const cityId = await cityIdFor(savedAddress);
 
-    const cartItems = [];
-    const MerchantProduct = require('../models/MerchantProduct');
-    // Bulk tiers count all lines of a product together (all sizes)
-    const bulkQty = combinedQuantities(items);
-
-    // Calculate prices for each item
-    for (const item of items) {
-      const product = await Product.findById(item.productId).populate('category', 'name');
-      if (!product) return res.status(400).json({ message: `Product ${item.productId} not found` });
-      if (!product.enabled) return res.status(400).json({ message: `Product ${product.name} is not available` });
-      if (areaId && !(await isProductAvailable(product._id, areaId))) {
-        return res.status(400).json({ message: `${product.name} is not available in your delivery area`, notInArea: true, productId: String(product._id) });
-      }
-
-      // Get base price — variant price takes priority for variant products
-      let basePrice = product.price;
-      if (item.variantLabel && product.variants?.length) {
-        const variant = product.variants.find(v => v.label === item.variantLabel);
-        if (variant) basePrice = variant.price;
-      }
-
-      // City-specific pricing overrides variant/admin price
-      if (cityId && product.cityPricing && product.cityPricing.length > 0) {
-        const cityPrice = product.cityPricing.find(
-          cp => cp.cityId.toString() === cityId.toString() && cp.isAvailable
-        );
-        if (cityPrice) {
-          basePrice = cityPrice.price;
-        }
-      }
-      // Area price (if set for this area) overrides variant/city price
-      basePrice = resolveAreaPrice(product, areaId, item.variantLabel, basePrice);
-
-      // Bulk tier (per product mode) off the resolved price (before merchant cap / GST)
-      const tierQty = bulkQty.get(String(item.productId));
-      const bulk = applyBulkTier(product, basePrice, tierQty, item.variantLabel);
-      const listPrice = basePrice;
-      basePrice = bulk.unitPrice;
-
-      // Get merchant base price (for split GST calculation)
-      // Must be ≤ customer price to avoid inverted commission/GST
-      let merchantPrice = basePrice * 0.8; // Default fallback
-
-      if (item.variantLabel) {
-        // Variant products: find cheapest variant price across enabled merchants with stock
-        const allVariantMPs = await MerchantProduct.find({
-          productId: product._id,
-          enabled: true,
-          variantPricing: { $elemMatch: { label: item.variantLabel, stock: { $gt: 0 } } }
-        }).select('variantPricing');
-
-        let minVariantPrice = Infinity;
-        for (const mp of allVariantMPs) {
-          const vp = mp.variantPricing.find(v => v.label === item.variantLabel);
-          if (vp && vp.price < minVariantPrice) minVariantPrice = vp.price;
-        }
-        if (minVariantPrice < Infinity) merchantPrice = minVariantPrice;
-      } else {
-        const cheapestMP = await MerchantProduct.findOne({
-          productId: product._id, enabled: true, stock: { $gt: 0 }
-        }).sort({ price: 1 });
-        if (cheapestMP?.price) merchantPrice = cheapestMP.price;
-      }
-
-      // Safety cap: merchant cost must never exceed customer price
-      merchantPrice = Math.min(merchantPrice, basePrice);
-
-      // Calculate GST and final price
-      const gstRate = product.gstRate || 18;
-      const gstType = product.gstType || 'exclusive';
-      const gstCalc = pricingCalculator.calculateProductGST(basePrice, gstRate, gstType);
-
-      // Get display price for showing to customer (bulk tier applied to the shown price)
-      const toDisplay = (p) => pricingCalculator.calculateDisplayPriceWithGST(p, gstRate, gstType);
-      const listDisplayPrice = item.variantLabel
-        ? toDisplay(listPrice)
-        : await pricingCalculator.getDisplayPrice(product, cityId, areaId);
-      const displayBulk = applyBulkTier(product, listDisplayPrice, tierQty, item.variantLabel, toDisplay);
-      const displayPrice = displayBulk.unitPrice;
-
-      // Get GST mode to determine which prices to pass to calculateOrderTotals
-      const gstMode = pricingCalculator.settings.gstMode || 'no-gst';
-
-      // In inclusive mode, calculateSplitGST expects GST-inclusive prices
-      let priceForCalculation, merchantPriceForCalculation;
-
-      if (gstMode === 'inclusive') {
-        // Pass GST-inclusive prices to calculateOrderTotals
-        priceForCalculation = displayPrice; // ₹708 (includes GST)
-        merchantPriceForCalculation = Math.round(merchantPrice * (1 + gstRate / 100) * 100) / 100; // ₹590 (includes GST)
-      } else {
-        // Pass exclusive prices (current behavior for exclusive/no-gst modes)
-        priceForCalculation = basePrice; // ₹600 (exclusive)
-        merchantPriceForCalculation = merchantPrice; // ₹500 (exclusive)
-      }
-
-      cartItems.push({
-        productId: product._id,
-        productName: product.name,
-        quantity: item.quantity,
-        unitPrice: displayPrice,
-        totalPrice: displayPrice * item.quantity, // Total amount customer pays
-        price: priceForCalculation,             // Price for calculations (inclusive in inclusive mode)
-        merchantPrice: merchantPriceForCalculation, // Merchant price for split GST calculation
-        gstRate: gstRate,
-        gstType: gstType,
-        weight: product.weight || 0,
-        bulkDiscountPerUnit: displayBulk.discountPerUnit
-      });
-    }
-
-    // Calculate totals
-    const customerData = {
-      distance: req.user?.distance || 0,
-      area: customerArea || req.user?.area
-    };
-
-    const totals = pricingCalculator.calculateOrderTotals(cartItems, customerData);
+    const { lines } = await priceOrderLines(items, { calc, areaId, cityId });
+    const totals = calc.calculateOrderTotals(lines, { distance: req.user?.distance || 0 });
 
     // Same server-side rule as POST /orders, so the preview total matches the placed order.
     const appFirstOrderDiscount = await getAppFirstOrderDiscount({
       source: getOrderSource(req),
       customerId: req.user?.role === 'customer' ? req.user._id : null,
-      subtotal: totals.subtotal
+      subtotal: totals.goodsTotal // promo threshold on what the customer pays for goods, in every GST mode
     });
 
-    // Return breakdown for checkout display
     res.json({
       success: true,
-      items: cartItems.map(item => ({
-        productId: item.productId,
-        productName: item.productName,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        totalPrice: item.totalPrice,
-        bulkDiscountPerUnit: item.bulkDiscountPerUnit
+      items: lines.map(line => ({
+        productId: line.productId,
+        productName: line.productName,
+        variantLabel: line.variantLabel,
+        quantity: line.quantity,
+        unit: line.unit,
+        hsnCode: line.hsnCode,
+        gstRate: line.gstRate,
+        gstAmount: line.gstAmount,
+        unitPrice: line.unitPrice,
+        totalPrice: line.totalPrice,
+        bulkDiscountPerUnit: line.bulkDiscountPerUnit
       })),
       subtotalBeforeGST: totals.subtotalBeforeGST,
       subtotal: totals.subtotal,
@@ -205,17 +401,47 @@ router.post('/calculate-cart-totals', [
       deliveryCharges: totals.deliveryCharges,
       platformFee: totals.platformFee,
       appFirstOrderDiscount,
-      totalAmount: Math.round((totals.totalAmount - appFirstOrderDiscount) * 100) / 100,
-      gstBreakdown: totals.gstBreakdown,        // Include split GST breakdown
-      deliverySplit: totals.deliverySplit,      // Include delivery split
+      totalAmount: round2(totals.totalAmount - appFirstOrderDiscount),
+      goodsTotal: totals.goodsTotal,
+      belowMinimumOrder: !!totals.belowMinimumOrder,
+      minimumOrderValue: calc.settings.minimumOrderValue || 0,
+      gstBreakdown: publicGstBreakdown(totals.gstBreakdown),
       platformFeeBreakdown: totals.platformFeeBreakdown,
       breakdown: totals.breakdown
     });
   } catch (error) {
-    console.error('Calculate cart totals error:', error);
-    res.status(500).json({ message: error.message || 'Server error' });
+    sendError(res, error, 'Calculate cart totals error');
   }
 });
+
+/** Seller block for the order's bill (same defaults as GET /settings/public). */
+function invoiceSnapshotFrom(settings) {
+  const info = settings?.invoiceInfo || {};
+  return {
+    legalName: info.legalName || 'Chardeevari',
+    address: info.address || '',
+    gstin: info.gstin || '',
+    stateCode: info.stateCode || '20',
+    stateName: info.stateName || 'Jharkhand',
+    phone: info.phone || ''
+  };
+}
+
+/** Customer-facing GST breakdown: the merchant/platform GST split would reveal the platform margin. */
+function publicGstBreakdown(gstBreakdown) {
+  if (!gstBreakdown) return gstBreakdown;
+  const { merchantGST, platformGST, ...rest } = gstBreakdown;
+  return rest;
+}
+
+/** CityMaster id for a saved address's city (legacy city pricing), or null. */
+async function cityIdFor(address) {
+  if (!address?.city) return null;
+  const CityMaster = require('../models/CityMaster');
+  const escaped = address.city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const cityMaster = await CityMaster.findOne({ cityName: { $regex: new RegExp(`^${escaped}$`, 'i') } });
+  return cityMaster ? cityMaster._id.toString() : null;
+}
 
 /**
  * ---------------------------
@@ -237,208 +463,55 @@ router.post('/', [
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
-    const { items, customerPhone, customerAddress, customerArea, paymentMethod = 'cod', deliveryInstructions, deliveryLocation, addressId, deliveryAddressDetails, areaId: requestedAreaId } = req.body;
+    const { items, customerPhone, customerAddress, customerArea, paymentMethod = 'cod', deliveryInstructions, deliveryLocation, addressId, deliveryAddressDetails } = req.body;
 
-    console.log('Received order data:', {
-      customerPhone,
-      customerAddress,
-      customerArea,
-      paymentMethod,
-      deliveryInstructions,
-      addressId,
-      deliveryLocation
-    });
+    // GST tax invoice (B2B): `gstInvoiceRequested` + buyer GSTIN; app builds released before it send `requireGSTBill` only
+    const gstInvoiceRequested = !!(req.body.gstInvoiceRequested ?? req.body.requireGSTBill);
+    // GSTIN is optional (B2C tax invoice); when given it must be a valid 15-character GSTIN
+    const buyerGstin = gstInvoiceRequested ? String(req.body.buyerGstin || '').trim().toUpperCase() : '';
+    if (buyerGstin && !GSTIN_RE.test(buyerGstin)) {
+      return res.status(400).json({ message: 'Enter a valid 15-character GSTIN or leave it blank' });
+    }
 
-    // Get pricing calculator with current settings
     const pricingCalculator = await getPricingCalculator();
 
-    // Get cityId from address for city-specific pricing
-    let cityId = null;
-    const pricingAddress = addressId ? await Address.findById(addressId) : null;
-    if (pricingAddress && pricingAddress.city) {
-      // Try to find matching city in CityMaster
-      const CityMaster = require('../models/CityMaster');
-      const cityMaster = await CityMaster.findOne({
-        cityName: { $regex: new RegExp(`^${pricingAddress.city}$`, 'i') }
+    // Delivery area comes only from the delivery address (saved address, address details or the
+    // delivery location's coordinates/pincode); a client-sent areaId is ignored. No area ⇒ default prices, no routing.
+    const pricingAddress = addressId ? await Address.findOne({ _id: addressId, user: req.user._id }) : null;
+    if (addressId && !pricingAddress) return res.status(400).json({ message: 'Delivery address not found' });
+    const areaId = await resolveDeliveryAreaId(
+      deliveryAddressForArea({ savedAddress: pricingAddress, details: deliveryAddressDetails, location: deliveryLocation })
+    );
+    const cityId = await cityIdFor(pricingAddress);
+
+    const { lines: orderItems, products } = await priceOrderLines(items, { calc: pricingCalculator, areaId, cityId });
+    const routingLines = orderItems.map((line, i) => ({ product: products[i], variantLabel: line.variantLabel, quantity: line.quantity }));
+    const totalWeight = orderItems.reduce((sum, line) => sum + line.weight * line.quantity, 0);
+    orderItems.forEach(line => { line.assignedMerchantId = null; line.itemStatus = 'pending'; });
+
+    const totals = pricingCalculator.calculateOrderTotals(orderItems, { distance: req.user.distance || 0 });
+    if (totals.belowMinimumOrder) {
+      return res.status(400).json({
+        message: `Minimum order value is ₹${pricingCalculator.settings.minimumOrderValue}. Please add more items.`,
+        belowMinimumOrder: true,
+        minimumOrderValue: pricingCalculator.settings.minimumOrderValue
       });
-      if (cityMaster) {
-        cityId = cityMaster._id.toString();
-      }
     }
-    // Area for area-wise pricing and partner routing: delivery address's area, else the client's areaId
-    const areaId = await resolvePricingAreaId({
-      address: pricingAddress || deliveryAddressDetails || null,
-      areaId: requestedAreaId
-    });
-    const routingLines = [];
-
-    const orderItems = [];
-    let totalWeight = 0;
-    // Bulk tiers count all lines of a product together (all sizes)
-    const bulkQty = combinedQuantities(items);
-
-    // Validate items and calculate prices
-    for (const item of items) {
-      const product = await Product.findById(item.productId).populate('category', 'name');
-      if (!product) return res.status(400).json({ message: `Product ${item.productId} not found` });
-      if (!product.enabled) return res.status(400).json({ message: `Product ${product.name} is not available` });
-      if (areaId && !(await isProductAvailable(product._id, areaId))) {
-        return res.status(400).json({ message: `${product.name} is not available in your delivery area`, notInArea: true, productId: String(product._id) });
-      }
-
-      // Check total available stock using centralized validation
-      const totalStock = await pricingCalculator.getTotalStock(item.productId);
-      if (totalStock < item.quantity) {
-        return res.status(400).json({
-          message: `Insufficient stock for ${product.name}. Available: ${totalStock}, Requested: ${item.quantity}`
-        });
-      }
-
-      // Get base price — variant price takes priority for variant products
-      let basePrice = product.price;
-      if (item.variantLabel && product.variants?.length) {
-        const variant = product.variants.find(v => v.label === item.variantLabel);
-        if (variant) basePrice = variant.price;
-      }
-
-      // Check for city-specific pricing (highest priority, overrides variant price)
-      if (cityId && product.cityPricing && product.cityPricing.length > 0) {
-        const cityPrice = product.cityPricing.find(
-          cp => cp.cityId.toString() === cityId.toString() && cp.isAvailable
-        );
-        if (cityPrice) {
-          basePrice = cityPrice.price;
-        }
-      } else if (!item.variantLabel) {
-        // For non-variant products, apply priceDisplayMode
-        switch (pricingCalculator.settings.priceDisplayMode) {
-          case 'merchant':
-            const merchantProduct = await MerchantProduct.findOne({
-              productId: product._id, enabled: true,
-              $or: [{ stock: { $gt: 0 } }, { 'variantPricing.stock': { $gt: 0 } }]
-            }).sort({ price: 1 });
-            if (merchantProduct) basePrice = merchantProduct.price;
-            break;
-          case 'lowest':
-            const lowestPrice = await MerchantProduct.findOne({
-              productId: product._id, enabled: true,
-              $or: [{ stock: { $gt: 0 } }, { 'variantPricing.stock': { $gt: 0 } }]
-            }).sort({ price: 1 });
-            if (lowestPrice) basePrice = Math.min(product.price, lowestPrice.price);
-            break;
-          default:
-            basePrice = product.price;
-        }
-      }
-
-      // Area price (if set for this area) overrides variant/city/display-mode price
-      basePrice = resolveAreaPrice(product, areaId, item.variantLabel, basePrice);
-
-      // Bulk tier (per product mode) off the resolved price (before merchant cap / GST)
-      const tierQty = bulkQty.get(String(item.productId));
-      const bulk = applyBulkTier(product, basePrice, tierQty, item.variantLabel);
-      const listPrice = basePrice;
-      basePrice = bulk.unitPrice;
-
-      // Get merchant base price (for split GST calculation)
-      // Must always be ≤ customer price to avoid inverted commission/GST
-      let merchantPrice = basePrice * 0.8; // Default fallback (80% of customer price)
-
-      if (item.variantLabel) {
-        // For variant products: find the merchant with the lowest price for THIS specific variant
-        // (sorting by root .price is wrong — root price is 0 for variant products)
-        const allVariantMPs = await MerchantProduct.find({
-          productId: product._id,
-          enabled: true,
-          variantPricing: { $elemMatch: { label: item.variantLabel, stock: { $gt: 0 } } }
-        }).select('variantPricing');
-
-        let minVariantPrice = Infinity;
-        for (const mp of allVariantMPs) {
-          const vp = mp.variantPricing.find(v => v.label === item.variantLabel);
-          if (vp && vp.price < minVariantPrice) minVariantPrice = vp.price;
-        }
-        if (minVariantPrice < Infinity) merchantPrice = minVariantPrice;
-      } else {
-        const merchantProductForPrice = await MerchantProduct.findOne({
-          productId: product._id,
-          enabled: true,
-          stock: { $gt: 0 }
-        }).sort({ price: 1 });
-        if (merchantProductForPrice?.price) merchantPrice = merchantProductForPrice.price;
-      }
-
-      // Safety cap: merchant cost must never exceed customer price
-      // (avoids negative platform commission & inverted payouts)
-      merchantPrice = Math.min(merchantPrice, basePrice);
-
-      const gstRate = product.gstRate || 18;
-
-      // Get display price for showing to customer (affected by display mode; bulk tier applied to the shown price)
-      const toDisplay = (p) => pricingCalculator.calculateDisplayPriceWithGST(p, gstRate, product.gstType || 'exclusive');
-      const listDisplayPrice = item.variantLabel
-        ? toDisplay(listPrice)
-        : await pricingCalculator.getDisplayPrice(product, cityId, areaId);
-      const displayBulk = applyBulkTier(product, listDisplayPrice, tierQty, item.variantLabel, toDisplay);
-      const displayPrice = displayBulk.unitPrice;
-
-      // Get GST mode to determine which prices to pass to calculateOrderTotals
-      const gstMode = pricingCalculator.settings.gstMode || 'no-gst';
-
-      // In inclusive mode, calculateSplitGST expects GST-inclusive prices
-      // In exclusive/no-gst modes, it expects exclusive prices
-      let priceForCalculation, merchantPriceForCalculation;
-
-      if (gstMode === 'inclusive') {
-        // Pass GST-inclusive prices to calculateOrderTotals
-        priceForCalculation = displayPrice; // ₹708 (includes GST)
-        merchantPriceForCalculation = Math.round(merchantPrice * (1 + gstRate / 100) * 100) / 100; // ₹590 (includes GST)
-      } else {
-        // Pass exclusive prices (current behavior for exclusive/no-gst modes)
-        priceForCalculation = basePrice; // ₹600 (exclusive)
-        merchantPriceForCalculation = merchantPrice; // ₹500 (exclusive)
-      }
-
-      orderItems.push({
-        productId: product._id,
-        productName: item.variantLabel ? `${product.name} (${item.variantLabel})` : product.name,
-        quantity: item.quantity,
-        unitPrice: displayPrice, // Price shown to customer (changes with display mode)
-        totalPrice: displayPrice * item.quantity, // Total amount customer pays (inclusive of GST in inclusive mode)
-        merchantUnitPrice: merchantPrice, // Merchant's base cost per unit (exclusive)
-        merchantTotalPrice: merchantPrice * item.quantity, // Merchant's total base cost (exclusive)
-        sku: product.sku,
-        unit: product.unit,
-        weight: product.weight || 0,
-        price: priceForCalculation, // Price for calculations (inclusive in inclusive mode, exclusive otherwise)
-        merchantPrice: merchantPriceForCalculation, // Merchant price for split GST calculation
-        gstRate: gstRate,
-        variantLabel: item.variantLabel || null,
-        bulkDiscountPerUnit: displayBulk.discountPerUnit,
-        assignedMerchantId: null, // assigned later
-        itemStatus: 'pending'
-      });
-      routingLines.push({ product, variantLabel: item.variantLabel || null, quantity: item.quantity });
-
-      totalWeight += (product.weight || 0) * item.quantity;
-    }
-
-    // Calculate totals using centralized pricing
-    const customerData = {
-      distance: req.user.distance || 0, // This could come from user profile or be calculated
-      area: customerArea || deliveryLocation?.area || req.user.area // Use customerArea from request, fallback to delivery area or user area
-    };
-    
-    const totals = pricingCalculator.calculateOrderTotals(orderItems, customerData);
 
     // App first-order promo (server-authoritative; platform-funded, GST untouched)
     const source = getOrderSource(req);
     const appFirstOrderDiscount = await getAppFirstOrderDiscount({
       source,
       customerId: req.user._id,
-      subtotal: totals.subtotal
+      subtotal: totals.goodsTotal // promo threshold on what the customer pays for goods, in every GST mode
     });
-    const totalAmount = Math.round((totals.totalAmount - appFirstOrderDiscount) * 100) / 100;
+    const totalAmount = round2(totals.totalAmount - appFirstOrderDiscount);
+
+    // The customer confirmed a total on the checkout screen; prices/settings changed since ⇒ ask to review
+    const { expectedTotalAmount } = req.body;
+    if (expectedTotalAmount != null && !(Math.abs(totalAmount - Number(expectedTotalAmount)) <= 0.005)) {
+      return res.status(409).json({ code: 'PRICE_CHANGED', message: 'Prices changed — please review your order', totalAmount });
+    }
 
     // Handle address creation/update - ensure we always have an addressId
     let finalAddressId = addressId;
@@ -446,8 +519,10 @@ router.post('/', [
     if (deliveryAddressDetails && !addressId) {
       // Create new address if no addressId provided (web app scenario)
       try {
+        const { areaId: _clientAreaId, ...details } = deliveryAddressDetails;
         const newAddress = new Address({
-          ...deliveryAddressDetails,
+          ...details,
+          areaId, // server-resolved from the address, never the client's
           user: req.user._id,
           title: deliveryAddressDetails.title || 'Order Address',
           addressType: deliveryAddressDetails.addressType || 'other',
@@ -460,43 +535,36 @@ router.post('/', [
         console.error('Address creation error:', addressError);
         return res.status(400).json({ message: 'Failed to create delivery address' });
       }
-    } else if (!finalAddressId && (deliveryLocation || customerAddress)) {
-      // Create address from deliveryLocation or customer address if no addressId
-      try {
-        const addressData = deliveryLocation ? {
-          fullName: deliveryLocation.receiverName || req.user.name,
-          phoneNumber: deliveryLocation.receiverPhone || customerPhone,
-          addressLine1: deliveryLocation.address || customerAddress,
-          area: deliveryLocation.area || req.user.area,
-          city: deliveryLocation.city || '',
-          state: deliveryLocation.state || '',
-          pincode: deliveryLocation.pincode || '',
-          coordinates: deliveryLocation.coordinates || [0, 0]
-        } : {
-          fullName: req.user.name,
-          phoneNumber: customerPhone,
-          addressLine1: customerAddress,
-          area: req.user.area,
-          city: '',
-          state: '',
-          pincode: '',
-          coordinates: [0, 0]
-        };
-
-        const newAddress = new Address({
-          ...addressData,
-          user: req.user._id,
-          title: 'Order Address',
-          addressType: 'other',
-          deliveryInstructions: deliveryInstructions || '',
-          isDefault: false
-        });
-        const createdAddress = await newAddress.save();
-        finalAddressId = createdAddress._id;
-      } catch (addressError) {
-        console.error('Address creation error:', addressError);
-        return res.status(400).json({ message: 'Failed to create delivery address' });
+    } else if (!finalAddressId && deliveryLocation) {
+      // Address from the delivery location; city/state come from the resolved service area when missing
+      const area = areaId ? await Area.findById(areaId).select('name cityName').lean() : null;
+      const addressData = {
+        fullName: deliveryLocation.receiverName || req.user.name,
+        phoneNumber: deliveryLocation.receiverPhone || customerPhone,
+        addressLine1: deliveryLocation.address || customerAddress,
+        area: deliveryLocation.area || area?.name || req.user.area,
+        city: deliveryLocation.city || area?.cityName || '',
+        state: deliveryLocation.state || (area ? 'Jharkhand' : ''),
+        pincode: deliveryLocation.pincode || '',
+        coordinates: Array.isArray(deliveryLocation.coordinates)
+          ? { longitude: deliveryLocation.coordinates[0], latitude: deliveryLocation.coordinates[1] }
+          : undefined
+      };
+      const newAddress = new Address({
+        ...addressData,
+        areaId,
+        user: req.user._id,
+        title: 'Order Address',
+        addressType: 'other',
+        deliveryInstructions: deliveryInstructions || '',
+        isDefault: false
+      });
+      const invalid = newAddress.validateSync();
+      if (invalid) {
+        const missing = Object.keys(invalid.errors).join(', ');
+        return res.status(400).json({ message: `Delivery address is incomplete (${missing}). Please choose or add a full address.` });
       }
+      finalAddressId = (await newAddress.save())._id;
     }
 
     // Ensure we have an address ID
@@ -504,24 +572,16 @@ router.post('/', [
       return res.status(400).json({ message: 'Delivery address is required' });
     }
 
-    // Generate order number
-    const orderCount = await Order.countDocuments() + 1;
-    const orderNumber = `ORD${String(orderCount).padStart(6, '0')}`;
-
-    // Use customerArea from request body, fallback to other sources
-    let finalCustomerArea = customerArea || req.user.area;
-    if (deliveryLocation?.area) {
-      finalCustomerArea = deliveryLocation.area;
-    } else if (deliveryAddressDetails?.area) {
-      finalCustomerArea = deliveryAddressDetails.area;
-    }
-
-    console.log('Creating order with customerArea:', finalCustomerArea);
+    // Delivery area name: the delivery address's area, else the resolved service area, else the profile/body
+    const deliveryAddress = await Address.findById(finalAddressId);
+    const resolvedArea = areaId ? await Area.findById(areaId).select('name').lean() : null;
+    const finalCustomerArea = deliveryAddress?.area || deliveryLocation?.area || deliveryAddressDetails?.area ||
+      resolvedArea?.name || req.user.area || customerArea || 'Unspecified';
 
     // Fetch address details to get coordinates
     let finalDeliveryLocation;
     if (finalAddressId) {
-      const address = await Address.findById(finalAddressId);
+      const address = deliveryAddress;
       if (address) {
         // Convert coordinates from {latitude, longitude} to [longitude, latitude] GeoJSON format
         let coordinates = [0, 0];
@@ -563,13 +623,13 @@ router.post('/', [
     orderItems.forEach((item, i) => { item.routing = routingPlan[i].routing; });
 
     const order = new Order({
-      orderNumber,
       customerId: req.user._id,
       customerName: req.user.name,
       customerPhone,
       customerAddress,
       customerArea: finalCustomerArea,
       deliveryAddressId: finalAddressId, // Always have an address ID now
+      areaId,
       deliveryLocation: finalDeliveryLocation,
       items: orderItems,
       subtotal: totals.subtotal,
@@ -585,7 +645,14 @@ router.post('/', [
       expectedDeliveryDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       pricingBreakdown: totals.breakdown, // Store pricing settings used
       gstBreakdown: totals.gstBreakdown,  // Store split GST breakdown
-      deliverySplit: totals.deliverySplit  // Store delivery fee split
+      deliverySplit: totals.deliverySplit,  // Store delivery fee split
+      // Rates this order was priced with; re-pricing after a cancellation uses these, never today's settings
+      pricingSnapshot: pricingCalculator.pricingSnapshot(),
+      // Seller details as on the day of the order (bills are never re-issued with later settings)
+      invoiceSnapshot: invoiceSnapshotFrom(pricingCalculator.settings),
+      gstInvoiceRequested,
+      requireGSTBill: gstInvoiceRequested,
+      buyerGstin
     });
 
     await order.save();
@@ -619,9 +686,9 @@ router.post('/', [
     // Send immediate response with cleaned order (but preserve internal data in DB)
     res.status(201).json({
       message: 'Order placed successfully',
-      order: cleanOrderResponse(placedOrder),
+      order: cleanOrderResponse(placedOrder, { viewer: viewerOf(req) }),
       // Include pricing breakdown in response for order confirmation
-      pricingBreakdown: { ...totals, appFirstOrderDiscount, totalAmount }
+      pricingBreakdown: { ...totals, gstBreakdown: publicGstBreakdown(totals.gstBreakdown), deliverySplit: undefined, appFirstOrderDiscount, totalAmount }
     });
 
     // Handle all heavy operations in background (async, non-blocking)
@@ -706,8 +773,7 @@ router.post('/', [
       }
     });
   } catch (error) {
-    console.error('Place order error:', error);
-    res.status(500).json({ message: error.message || 'Server error' });
+    sendError(res, error, 'Place order error');
   }
 });
 
@@ -738,7 +804,11 @@ router.get('/app-offer', [verifyToken, requireCustomer], async (req, res) => {
  */
 router.get('/', verifyToken, async (req, res) => {
   try {
-    const { status, page = 1, limit = 10 } = req.query;
+    const { status } = req.query;
+    // Pagination: ?page (1-based) & ?limit (default 10, max 100); ?q searches order number, customer name/phone
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
+    const q = String(req.query.q || '').trim().slice(0, 60);
     let filter = {};
 
     // Filter based on role
@@ -746,44 +816,36 @@ router.get('/', verifyToken, async (req, res) => {
       filter.customerId = req.user._id;
     } else if (req.user.role === 'merchant') {
       const merchant = await Merchant.findById(req.user._id);
-      if (merchant) {
-        // Only include orders where items are assigned to this merchant
-        // AND the delivery address is in the same city as the merchant
-        filter['items.assignedMerchantId'] = merchant._id;
+      if (!merchant) return res.json({ orders: [], totalPages: 0, currentPage: page, total: 0 });
+      // Only orders with lines assigned to this merchant
+      filter['items.assignedMerchantId'] = merchant._id;
 
-        // CRITICAL FIX: Also filter by merchant's city to prevent cross-city orders
-        if (merchant.city) {
-          // City aliases: same city can have multiple spellings
-          const CITY_ALIASES = {
-            'bangalore': ['bangalore', 'bengaluru', 'bengalooru'],
-            'bengaluru': ['bangalore', 'bengaluru', 'bengalooru'],
-            'mumbai': ['mumbai', 'bombay'],
-            'bombay': ['mumbai', 'bombay'],
-            'chennai': ['chennai', 'madras'],
-            'madras': ['chennai', 'madras'],
-            'kolkata': ['kolkata', 'calcutta'],
-            'calcutta': ['kolkata', 'calcutta'],
-          };
-          const cityLower = merchant.city.toLowerCase();
-          const aliasNames = CITY_ALIASES[cityLower] || [cityLower];
-
-          // Build $or query for all alias spellings (case-insensitive)
-          const cityAddresses = await Address.find({
-            city: { $in: aliasNames.map(c => new RegExp(`^${c}$`, 'i')) }
-          }).distinct('_id');
-
-          console.log(`🏙️ Merchant ${merchant.name} (city: ${merchant.city}, aliases: ${aliasNames.join('/')}) — found ${cityAddresses.length} matching addresses`);
-          // Only show orders with delivery addresses in the same city
-          filter.deliveryAddressId = { $in: cityAddresses };
-        } else {
-          console.log(`⚠️ Merchant ${merchant.name} has no city set — skipping city filter`);
-        }
-        console.log(`🔍 Orders filter for merchant ${merchant.name}: assignedMerchantId=${merchant._id}, addressCount=${filter.deliveryAddressId?.$in?.length || 'all'}`);
+      // Also restrict to the merchant's city (aliases: same city can have multiple spellings)
+      if (merchant.city) {
+        const CITY_ALIASES = {
+          'bangalore': ['bangalore', 'bengaluru', 'bengalooru'],
+          'bengaluru': ['bangalore', 'bengaluru', 'bengalooru'],
+          'mumbai': ['mumbai', 'bombay'],
+          'bombay': ['mumbai', 'bombay'],
+          'chennai': ['chennai', 'madras'],
+          'madras': ['chennai', 'madras'],
+          'kolkata': ['kolkata', 'calcutta'],
+          'calcutta': ['kolkata', 'calcutta'],
+        };
+        const aliasNames = CITY_ALIASES[merchant.city.toLowerCase()] || [merchant.city.toLowerCase()];
+        const cityAddresses = await Address.find({
+          city: { $in: aliasNames.map(c => new RegExp(`^${c}$`, 'i')) }
+        }).distinct('_id');
+        filter.deliveryAddressId = { $in: cityAddresses };
       }
     }
 
     if (status) {
-      filter['items.itemStatus'] = status; // match the updated field name
+      filter['items.itemStatus'] = String(status); // match the updated field name
+    }
+    if (q) {
+      const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ orderNumber: re }, { customerName: re }, { customerPhone: re }];
     }
 
     // Fetch orders with pagination
@@ -793,62 +855,21 @@ router.get('/', verifyToken, async (req, res) => {
       .populate('items.assignedMerchantId', 'name businessName contact area')
       .populate('deliveryAddressId', 'fullName phoneNumber addressLine1 addressLine2 landmark area city state pincode addressType title')
       .sort({ createdAt: -1 })
-      .limit(limit * 1)
+      .limit(limit)
       .skip((page - 1) * limit);
 
     const total = await Order.countDocuments(filter);
 
-    // For merchants, only show items assigned to them (filter already applied above)
-    let resultOrders = orders;
-    if (req.user.role === 'merchant') {
-      const merchant = await Merchant.findById(req.user._id);
-      const { calculateMerchantPayout } = require('../utils/merchantPayoutUtils');
-
-      // Use Promise.all to await async payout calculations
-      const ordersWithPayouts = await Promise.all(
-        orders.map(async (order) => {
-          const filteredItems = order.items.filter(item => {
-            // Only show items assigned to this merchant
-            return item.assignedMerchantId?._id.equals(merchant._id);
-          });
-
-          const orderObj = { ...order.toObject(), items: filteredItems };
-
-          // ✅ Use stored payout from database (single source of truth)
-          const payout = order.merchantPayouts?.find(
-            p => p.merchantId.toString() === merchant._id.toString()
-          );
-
-          if (payout) {
-            console.log(`✅ Using STORED payout for order ${order.orderNumber}`);
-          } else {
-            console.log(`⚠️ No payout found for order ${order.orderNumber} - merchant may not be assigned`);
-          }
-
-          console.log(`💰 Payout for order ${order.orderNumber}:`, JSON.stringify(payout, null, 2));
-          if (payout) {
-            orderObj.merchantPayout = payout;
-          }
-
-          return orderObj;
-        })
-      );
-
-      resultOrders = ordersWithPayouts.filter(order => order.items.length > 0); // Only return orders with relevant items
-    }
-
-    const cleanedOrders = cleanOrderResponse(resultOrders);
-    console.log('📤 Sending', cleanedOrders.length, 'orders. First order merchantPayout:', cleanedOrders[0]?.merchantPayout ? 'EXISTS ✅' : 'MISSING ❌');
-
+    // Merchants get only their own lines, their own stored payout (merchantPayout) and their share of the totals
     res.json({
-      orders: cleanedOrders,
+      orders: cleanOrderResponse(orders, { viewer: viewerOf(req) }),
       totalPages: Math.ceil(total / limit),
-      currentPage: parseInt(page),
+      currentPage: page,
+      limit,
       total
     });
   } catch (error) {
-    console.error('Get orders error:', error);
-    res.status(500).json({ message: 'Server error' });
+    sendError(res, error, 'Get orders error');
   }
 });
 
@@ -872,17 +893,13 @@ router.get('/:id', verifyToken, async (req, res) => {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
-    if (req.user.role === 'merchant') {
-      const merchant = await Merchant.findById(req.user._id);
-      if (!merchant || !order.items.some(i => i.merchantId?.toString() === merchant._id.toString())) {
-        return res.status(403).json({ message: 'Not authorized' });
-      }
+    if (req.user.role === 'merchant' && !order.items.some(i => idStr(i.assignedMerchantId) === String(req.user._id))) {
+      return res.status(403).json({ message: 'Not authorized' });
     }
 
-    res.json({ order: cleanOrderResponse(order) });
+    res.json({ order: cleanOrderResponse(order, { viewer: viewerOf(req) }) });
   } catch (error) {
-    console.error('Get order error:', error);
-    res.status(500).json({ message: 'Server error' });
+    sendError(res, error, 'Get order error');
   }
 });
 
@@ -914,10 +931,10 @@ router.put('/:orderId/items/:itemId/assign', [
       merchantId = req.body.merchantId;
     }
 
-    const order = await assignMerchantToItem(orderId, itemId, merchantId, { validateMerchant: true });
+    const order = await assignMerchantToItem(orderId, itemId, merchantId, { validateMerchant: true, byMerchant: req.user.role === 'merchant' });
 
     // Send immediate response with cleaned order
-    res.json({ message: "Merchant assigned successfully", order: cleanOrderResponse(order) });
+    res.json({ message: "Merchant assigned successfully", order: cleanOrderResponse(order, { viewer: viewerOf(req) }) });
 
     // Handle logging in background (async, non-blocking)
     setImmediate(async () => {
@@ -956,8 +973,7 @@ router.put('/:orderId/items/:itemId/assign', [
       }
     });
   } catch (error) {
-    console.error("Assign item error:", error);
-    res.status(500).json({ message: error.message });
+    sendError(res, error, 'Assign item error');
   }
 });
 
@@ -1007,7 +1023,7 @@ router.put('/:orderId/items/bulk-assign', [
     // Assign all items
     for (const itemId of itemIds) {
       try {
-        order = await assignMerchantToItem(orderId, itemId, merchantId, { validateMerchant: true });
+        order = await assignMerchantToItem(orderId, itemId, merchantId, { validateMerchant: true, byMerchant: req.user.role === 'merchant' });
         assignedItems.push(itemId);
       } catch (error) {
         console.error(`Failed to assign item ${itemId}:`, error.message);
@@ -1026,7 +1042,7 @@ router.put('/:orderId/items/bulk-assign', [
     // Send immediate response with cleaned order
     res.json({
       message: `${assignedItems.length} item(s) assigned successfully${failedItems.length > 0 ? `, ${failedItems.length} failed` : ''}`,
-      order: cleanOrderResponse(order),
+      order: cleanOrderResponse(order, { viewer: viewerOf(req) }),
       assignedItemsCount: assignedItems.length,
       totalItemsCount: itemIds.length,
       failedItems: failedItems.length > 0 ? failedItems : undefined
@@ -1069,8 +1085,7 @@ router.put('/:orderId/items/bulk-assign', [
       }
     });
   } catch (error) {
-    console.error("Bulk assign items error:", error);
-    res.status(500).json({ message: error.message });
+    sendError(res, error, 'Bulk assign items error');
   }
 });
 
@@ -1080,6 +1095,20 @@ router.put('/:orderId/items/bulk-assign', [
  * UPDATE ITEM STATUS
  * ---------------------------
  */
+const logStatusEvent = (req, order, status, previousStatus, metadata) => setImmediate(async () => {
+  try {
+    await OrderLogService.logOrderEvent(
+      itemStatusEvent(status, order),
+      order,
+      { userId: req.user._id, userType: req.user.role, userName: req.user.name, userEmail: req.user.email, userPhone: req.user.phone },
+      req,
+      { previousStatus, metadata: { status, statusChangedBy: req.user.role, ...metadata } }
+    );
+  } catch (backgroundError) {
+    console.error('Background operation failed:', backgroundError);
+  }
+});
+
 router.put('/:orderId/items/:itemId/status', [
   verifyToken,
   requireMerchantOrAdmin,
@@ -1093,107 +1122,29 @@ router.put('/:orderId/items/:itemId/status', [
     const { orderId, itemId } = req.params;
     const { status, note } = req.body;
 
-    const order = await Order.findById(orderId);
-    if (!order) return res.status(404).json({ message: 'Order not found' });
-
-    const item = order.items.id(itemId);
-    if (!item) return res.status(404).json({ message: 'Item not found' });
-
-    if (req.user.role === 'merchant') {
-      const merchant = await Merchant.findById(req.user._id);
-      if (!merchant || item.assignedMerchantId?.toString() !== merchant._id.toString()) {
-        return res.status(403).json({ message: 'Not authorized' });
+    const { order, result: previousStatus } = await updateOrderWithRetry(orderId, async (order) => {
+      const item = order.items.id(itemId);
+      if (!item) throw httpError(404, 'Item not found');
+      if (req.user.role === 'merchant' && idStr(item.assignedMerchantId) !== String(req.user._id)) {
+        throw httpError(403, 'Not authorized');
       }
-    }
+      const transitionError = itemTransitionError(order, item, status, req.user.role);
+      if (transitionError) throw httpError(409, transitionError);
 
-    const previousStatus = item.itemStatus;
-    item.itemStatus = status;
-    if (note) {
-      order.statusHistory.push({ status, timestamp: new Date(), note });
-    }
-
-    // Set expected delivery time when merchant confirms order (90 minutes from confirmation)
-    if (status === 'processing' && previousStatus !== 'processing') {
-      const confirmationTime = new Date();
-      const expectedDeliveryTime = new Date(confirmationTime.getTime() + 90 * 60 * 1000); // 90 minutes
-      order.expectedDeliveryDate = expectedDeliveryTime;
-      console.log('⏰ Setting Expected Delivery Time:', {
-        orderNumber: order.orderNumber,
-        itemId: itemId,
-        confirmationTime: confirmationTime.toISOString(),
-        expectedDeliveryTime: expectedDeliveryTime.toISOString(),
-        minutesAdded: 90
-      });
-    }
-
-    // Set delivery date immediately for instant response
-    if (status === 'delivered') {
-      order.actualDeliveryDate = new Date();
-      // Mark payment as paid once all items are delivered (COD collected)
-      if (order.items.every(i => i.itemStatus === 'delivered')) {
-        order.paymentStatus = 'paid';
+      const previous = item.itemStatus;
+      const restores = await applyItemStatuses(order, [{ item, status }]);
+      if (note) order.statusHistory.push({ status, timestamp: new Date(), note });
+      // Expected delivery 90 minutes after the merchant confirms
+      if (status === 'processing' && previous !== 'processing') {
+        order.expectedDeliveryDate = new Date(Date.now() + 90 * 60 * 1000);
       }
-    }
-
-    // Save order immediately and send response with cleaned order
-    await order.save();
-    res.json({ message: 'Item status updated successfully', order: cleanOrderResponse(order) });
-
-    // Handle all heavy operations in background (async, non-blocking)
-    setImmediate(async () => {
-      try {
-        // Stock is already reduced when merchant accepts the order, not on delivery
-        // if (status === 'delivered') {
-        //   await handleStockReductionOnDelivery(orderId, itemId);
-        // }
-
-        // Background logging
-        let eventType;
-        switch(status) {
-          case 'processing':
-            eventType = 'order_accepted';
-            break;
-          case 'shipped':
-            eventType = 'order_shipped';
-            break;
-          case 'delivered':
-            eventType = 'order_delivered';
-            break;
-          case 'cancelled':
-            eventType = 'order_cancelled';
-            break;
-          default:
-            eventType = 'order_status_updated';
-        }
-
-        await OrderLogService.logOrderEvent(
-          eventType,
-          order,
-          {
-            userId: req.user._id,
-            userType: req.user.role,
-            userName: req.user.name,
-            userEmail: req.user.email,
-            userPhone: req.user.phone
-          },
-          req,
-          {
-            previousStatus: previousStatus,
-            metadata: {
-              itemId: itemId,
-              note: note,
-              statusChangedBy: req.user.role
-            }
-          }
-        );
-      } catch (backgroundError) {
-        console.error('Background operation failed:', backgroundError);
-        // Don't throw - this runs after response is sent
-      }
+      return { result: previous, after: () => Promise.all(restores.map(restoreLineStock)) };
     });
+
+    res.json({ message: 'Item status updated successfully', order: cleanOrderResponse(order, { viewer: viewerOf(req) }) });
+    logStatusEvent(req, order, status, previousStatus, { itemId, note });
   } catch (error) {
-    console.error('Update item status error:', error);
-    res.status(500).json({ message: 'Server error' });
+    sendError(res, error, 'Update item status error');
   }
 });
 
@@ -1216,113 +1167,140 @@ router.put('/:orderId/items/bulk-status', [
     const { orderId } = req.params;
     const { itemIds, status, note } = req.body;
 
-    const order = await Order.findById(orderId);
-    if (!order) return res.status(404).json({ message: 'Order not found' });
-
-    const merchant = req.user.role === 'merchant' ? await Merchant.findById(req.user._id) : null;
-    const updatedItems = [];
-
-    // Update all items
-    for (const itemId of itemIds) {
-      const item = order.items.id(itemId);
-      if (!item) {
-        console.warn(`Item ${itemId} not found in order ${orderId}`);
-        continue;
-      }
-
-      // Verify merchant authorization
-      if (req.user.role === 'merchant') {
-        if (!merchant || item.assignedMerchantId?.toString() !== merchant._id.toString()) {
-          console.warn(`Merchant not authorized for item ${itemId}`);
+    const { order, result } = await updateOrderWithRetry(orderId, async (order) => {
+      const changes = [];
+      const skippedItems = [];
+      for (const itemId of itemIds) {
+        const item = order.items.id(itemId);
+        if (!item) {
+          skippedItems.push({ itemId, reason: 'Item not found' });
           continue;
         }
+        if (req.user.role === 'merchant' && idStr(item.assignedMerchantId) !== String(req.user._id)) {
+          skippedItems.push({ itemId, reason: 'Not authorized' });
+          continue;
+        }
+        const transitionError = itemTransitionError(order, item, status, req.user.role);
+        if (transitionError) {
+          skippedItems.push({ itemId, reason: transitionError });
+          continue;
+        }
+        changes.push({ item, status });
       }
+      if (changes.length === 0) throw httpError(400, 'No items were updated', { skippedItems });
 
-      item.itemStatus = status;
-      updatedItems.push(itemId);
-    }
-
-    if (updatedItems.length === 0) {
-      return res.status(400).json({ message: 'No items were updated' });
-    }
-
-    if (note) {
-      order.statusHistory.push({ status, timestamp: new Date(), note });
-    }
-
-    // Set delivery date if all items are delivered
-    if (status === 'delivered' && order.items.every(i => i.itemStatus === 'delivered')) {
-      order.actualDeliveryDate = new Date();
-      // Mark payment as paid once all items are delivered (COD collected)
-      order.paymentStatus = 'paid';
-    }
-
-    // Save order immediately and send response with cleaned order
-    await order.save();
-    res.json({
-      message: `${updatedItems.length} item(s) updated successfully`,
-      order: cleanOrderResponse(order),
-      updatedItemsCount: updatedItems.length,
-      totalItemsCount: itemIds.length
+      const restores = await applyItemStatuses(order, changes);
+      if (note) order.statusHistory.push({ status, timestamp: new Date(), note });
+      return {
+        result: { updatedItems: changes.map(c => String(c.item._id)), skippedItems },
+        after: () => Promise.all(restores.map(restoreLineStock))
+      };
     });
 
-    // Handle all heavy operations in background (async, non-blocking)
+    res.json({
+      message: `${result.updatedItems.length} item(s) updated successfully`,
+      order: cleanOrderResponse(order, { viewer: viewerOf(req) }),
+      updatedItemsCount: result.updatedItems.length,
+      totalItemsCount: itemIds.length,
+      skippedItems: result.skippedItems.length ? result.skippedItems : undefined
+    });
+    logStatusEvent(req, order, status, 'various', { itemIds: result.updatedItems, note, bulkUpdate: true });
+  } catch (error) {
+    sendError(res, error, 'Bulk update item status error');
+  }
+});
+
+/**
+ * ---------------------------
+ * UNDO A MISTAKEN DELIVERY (Admin)
+ * ---------------------------
+ * delivered → shipped. Not allowed once the merchant's payout is in a settlement.
+ */
+router.put('/admin/:orderId/items/:itemId/undo-delivery', [
+  verifyToken,
+  requireAdmin,
+  body('reason').trim().notEmpty().withMessage('A reason is required')
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array(), message: 'A reason is required' });
+
+    const { orderId, itemId } = req.params;
+    const { reason } = req.body;
+    const { order } = await updateOrderWithRetry(orderId, async (order) => {
+      const item = order.items.id(itemId);
+      if (!item) throw httpError(404, 'Item not found');
+      if (item.itemStatus !== 'delivered') throw httpError(400, 'Only a delivered item can be undone');
+      if (lineSettlementLocked(order, item)) throw httpError(409, 'This item is part of a merchant settlement and can no longer be changed');
+
+      item.itemStatus = 'shipped';
+      item.deliveredAt = undefined;
+      const stillDelivered = order.items.filter(i => i.itemStatus === 'delivered' && i.deliveredAt);
+      order.actualDeliveryDate = stillDelivered.length
+        ? new Date(Math.max(...stillDelivered.map(i => i.deliveredAt.getTime())))
+        : undefined;
+      order.orderStatus = Order.deriveOrderStatus(order.items);
+      if (order.orderStatus !== 'delivered' && order.paymentStatus === 'paid' && order.paymentMethod === 'cod') {
+        order.paymentStatus = 'pending';
+      }
+      order.statusHistory.push({ status: 'shipped', timestamp: new Date(), note: `Delivery undone: ${reason}` });
+      await syncMerchantPayouts(order);
+      return {};
+    });
+
+    res.json({ message: 'Delivery undone', order: cleanOrderResponse(order, { viewer: viewerOf(req) }) });
     setImmediate(async () => {
       try {
-        // Stock is already reduced when merchant accepts the order, not on delivery
-        // if (status === 'delivered') {
-        //   for (const itemId of updatedItems) {
-        //     await handleStockReductionOnDelivery(orderId, itemId);
-        //   }
-        // }
-
-        // Background logging
-        let eventType;
-        switch(status) {
-          case 'processing':
-            eventType = 'order_accepted';
-            break;
-          case 'shipped':
-            eventType = 'order_shipped';
-            break;
-          case 'delivered':
-            eventType = 'order_delivered';
-            break;
-          case 'cancelled':
-            eventType = 'order_cancelled';
-            break;
-          default:
-            eventType = 'order_status_updated';
-        }
-
         await OrderLogService.logOrderEvent(
-          eventType,
+          'order_status_updated',
           order,
-          {
-            userId: req.user._id,
-            userType: req.user.role,
-            userName: req.user.name,
-            userEmail: req.user.email,
-            userPhone: req.user.phone
-          },
+          { userId: req.user._id, userType: 'admin', userName: req.user.name, userEmail: req.user.email, userPhone: req.user.phone },
           req,
-          {
-            previousStatus: 'various',
-            metadata: {
-              itemIds: updatedItems,
-              note: note,
-              bulkUpdate: true,
-              statusChangedBy: req.user.role
-            }
-          }
+          { previousStatus: 'delivered', metadata: { itemId, status: 'shipped', undoDelivery: true, reason } }
         );
       } catch (backgroundError) {
-        console.error('Background operation failed:', backgroundError);
+        console.error('Background operation failed during undo delivery:', backgroundError);
       }
     });
   } catch (error) {
-    console.error('Bulk update item status error:', error);
-    res.status(500).json({ message: 'Server error' });
+    sendError(res, error, 'Undo delivery error');
+  }
+});
+
+/**
+ * Cancel every line that can still be cancelled (not delivered/cancelled). Customers can't cancel
+ * once any line has shipped or been delivered; lines frozen in a settlement block cancellation.
+ * Re-prices the order (never upwards) and rebuilds payouts. Returns the cancelled line ids and the
+ * stock to give back after the save.
+ */
+async function cancelOrderLines(order, role) {
+  if (order.orderStatus === 'cancelled') throw httpError(400, 'Order is already cancelled');
+  const open = order.items.filter(i => i.itemStatus !== 'delivered' && i.itemStatus !== 'cancelled');
+  if (!open.length) throw httpError(400, 'Cannot cancel a delivered order');
+  if (role === 'customer' && order.items.some(i => i.itemStatus === 'shipped' || i.itemStatus === 'delivered')) {
+    throw httpError(400, 'This order has already been dispatched and can no longer be cancelled');
+  }
+  if (open.some(i => lineSettlementLocked(order, i))) {
+    throw httpError(409, 'Part of this order is in a merchant settlement and can no longer be cancelled');
+  }
+  const itemIds = open.map(i => String(i._id));
+  const restores = await applyItemStatuses(order, open.map(item => ({ item, status: 'cancelled' })));
+  // A fully cancelled prepaid order is refunded ('cancelled' is not a paymentStatus; COD stays as is)
+  if (order.orderStatus === 'cancelled' && order.paymentStatus === 'paid') order.paymentStatus = 'refunded';
+  return { result: itemIds, after: () => Promise.all(restores.map(restoreLineStock)) };
+}
+
+const logOrderCancelled = (req, order, previousStatus, cancelledIds) => setImmediate(async () => {
+  try {
+    await OrderLogService.logOrderEvent(
+      'order_cancelled',
+      order,
+      { userId: req.user._id, userType: req.user.role, userName: req.user.name, userEmail: req.user.email, userPhone: req.user.phone },
+      req,
+      { previousStatus, metadata: { cancelledBy: req.user.role, itemIds: cancelledIds, stockRestored: true } }
+    );
+  } catch (backgroundError) {
+    console.error('Background operation failed during cancellation:', backgroundError);
   }
 });
 
@@ -1333,83 +1311,16 @@ router.put('/:orderId/items/bulk-status', [
  */
 router.put('/:id/cancel', [verifyToken, requireCustomer], async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
-    if (!order) return res.status(404).json({ message: 'Order not found' });
-
-    if (order.customerId.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ message: 'Not authorized' });
-    }
-
-    // Only allow cancellation if order is not delivered or already cancelled
-    if (order.orderStatus === 'delivered') {
-      return res.status(400).json({ message: 'Cannot cancel a delivered order' });
-    }
-
-    if (order.orderStatus === 'cancelled') {
-      return res.status(400).json({ message: 'Order is already cancelled' });
-    }
-
-    // Cancel all items immediately
-    for (const item of order.items) {
-      item.itemStatus = 'cancelled';
-    }
-    order.orderStatus = 'cancelled';
-    // 'cancelled' is NOT a valid paymentStatus. If the customer had already
-    // paid, mark it refunded; otherwise (e.g. COD) leave the payment status as-is.
-    if (order.paymentStatus === 'paid') {
-      order.paymentStatus = 'refunded';
-    }
-
-    await order.save();
-    res.json({ message: 'Order cancelled successfully', order: cleanOrderResponse(order) });
-
-    // Handle stock restoration and logging in background
-    setImmediate(async () => {
-      try {
-        // Background stock restoration
-        for (const item of order.items) {
-          // Restore stock to assigned merchant (if any)
-          if (item.assignedMerchantId) {
-            const merchantProduct = await MerchantProduct.findOne({
-              merchantId: item.assignedMerchantId,
-              productId: item.productId
-            });
-
-            if (merchantProduct) {
-              merchantProduct.stock += item.quantity;
-              await merchantProduct.save();
-              console.log(`✅ Stock restored: ${item.quantity} units of ${item.productName} to merchant ${item.assignedMerchantId}`);
-            }
-          }
-        }
-
-        // Background logging
-        await OrderLogService.logOrderEvent(
-          'order_cancelled',
-          order,
-          {
-            userId: req.user._id,
-            userType: 'customer',
-            userName: req.user.name,
-            userEmail: req.user.email,
-            userPhone: req.user.phone
-          },
-          req,
-          {
-            previousStatus: 'pending',
-            metadata: {
-              cancelledBy: 'customer',
-              stockRestored: true
-            }
-          }
-        );
-      } catch (backgroundError) {
-        console.error('Background operation failed during cancellation:', backgroundError);
-      }
+    let previousStatus;
+    const { order, result: cancelledIds } = await updateOrderWithRetry(req.params.id, async (order) => {
+      if (order.customerId.toString() !== req.user._id.toString()) throw httpError(403, 'Not authorized');
+      previousStatus = order.orderStatus;
+      return cancelOrderLines(order, 'customer');
     });
+    res.json({ message: 'Order cancelled successfully', order: cleanOrderResponse(order, { viewer: viewerOf(req) }) });
+    logOrderCancelled(req, order, previousStatus, cancelledIds);
   } catch (error) {
-    console.error('Cancel order error:', error);
-    res.status(500).json({ message: 'Server error' });
+    sendError(res, error, 'Cancel order error');
   }
 });
 
@@ -1420,674 +1331,15 @@ router.put('/:id/cancel', [verifyToken, requireCustomer], async (req, res) => {
  */
 router.put('/admin/:id/cancel', [verifyToken, requireAdmin], async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
-    if (!order) return res.status(404).json({ message: 'Order not found' });
-
-    // Only allow cancellation if order is not delivered or already cancelled
-    if (order.orderStatus === 'delivered') {
-      return res.status(400).json({ message: 'Cannot cancel a delivered order' });
-    }
-
-    if (order.orderStatus === 'cancelled') {
-      return res.status(400).json({ message: 'Order is already cancelled' });
-    }
-
-    // Cancel all items immediately
-    for (const item of order.items) {
-      item.itemStatus = 'cancelled';
-    }
-    order.orderStatus = 'cancelled';
-    // 'cancelled' is NOT a valid paymentStatus. If the customer had already
-    // paid, mark it refunded; otherwise (e.g. COD) leave the payment status as-is.
-    if (order.paymentStatus === 'paid') {
-      order.paymentStatus = 'refunded';
-    }
-
-    await order.save();
-    res.json({ message: 'Order cancelled successfully by admin', order: cleanOrderResponse(order) });
-
-    // Handle stock restoration and logging in background
-    setImmediate(async () => {
-      try {
-        // Background stock restoration
-        for (const item of order.items) {
-          // Restore stock to assigned merchant (if any)
-          if (item.assignedMerchantId) {
-            const merchantProduct = await MerchantProduct.findOne({
-              merchantId: item.assignedMerchantId,
-              productId: item.productId
-            });
-
-            if (merchantProduct) {
-              merchantProduct.stock += item.quantity;
-              await merchantProduct.save();
-              console.log(`✅ Stock restored: ${item.quantity} units of ${item.productName} to merchant ${item.assignedMerchantId}`);
-            }
-          }
-        }
-
-        // Background logging
-        await OrderLogService.logOrderEvent(
-          'order_cancelled',
-          order,
-          {
-            userId: req.user._id,
-            userType: 'admin',
-            userName: req.user.name,
-            userEmail: req.user.email,
-            userPhone: req.user.phone
-          },
-          req,
-          {
-            previousStatus: order.orderStatus,
-            metadata: {
-              cancelledBy: 'admin',
-              stockRestored: true,
-              adminId: req.user._id
-            }
-          }
-        );
-      } catch (backgroundError) {
-        console.error('Background operation failed during admin cancellation:', backgroundError);
-      }
+    let previousStatus;
+    const { order, result: cancelledIds } = await updateOrderWithRetry(req.params.id, async (order) => {
+      previousStatus = order.orderStatus;
+      return cancelOrderLines(order, 'admin');
     });
+    res.json({ message: 'Order cancelled successfully by admin', order: cleanOrderResponse(order, { viewer: viewerOf(req) }) });
+    logOrderCancelled(req, order, previousStatus, cancelledIds);
   } catch (error) {
-    console.error('Admin cancel order error:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-/**
- * ---------------------------
- * ADMIN DASHBOARD & ANALYTICS
- * ---------------------------
- */
-
-// Enhanced Admin Dashboard with Today's Analytics
-router.get('/admin/dashboard', [verifyToken, requireAdmin], async (req, res) => {
-  try {
-    const User = require('../models/User');
-    const Merchant = require('../models/Merchant');
-    const Product = require('../models/Product');
-
-    // Get today's date range
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-
-    // Get this week's date range
-    const thisWeek = new Date();
-    thisWeek.setDate(thisWeek.getDate() - 7);
-    thisWeek.setHours(0, 0, 0, 0);
-
-    // Basic counts
-    const totalUsers = await User.countDocuments();
-    const totalCustomers = await User.countDocuments({ role: 'customer' });
-    const totalMerchants = await User.countDocuments({ role: 'merchant' });
-    const activeMerchants = await Merchant.countDocuments({ activeStatus: 'approved' });
-    const totalProducts = await Product.countDocuments();
-    const totalOrders = await Order.countDocuments();
-
-    // Today's metrics
-    const todaysOrders = await Order.countDocuments({
-      createdAt: { $gte: today, $lt: tomorrow }
-    });
-
-    const todaysRevenue = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { 
-        "items.itemStatus": "delivered",
-        "createdAt": { $gte: today, $lt: tomorrow }
-      }},
-      { $group: { _id: null, total: { $sum: "$items.totalPrice" } } }
-    ]);
-
-    const todaysNewUsers = await User.countDocuments({
-      createdAt: { $gte: today, $lt: tomorrow }
-    });
-
-    const todaysNewMerchants = await Merchant.countDocuments({
-      createdAt: { $gte: today, $lt: tomorrow }
-    });
-
-    // This week's metrics
-    const weeklyOrders = await Order.countDocuments({
-      createdAt: { $gte: thisWeek }
-    });
-
-    const weeklyRevenue = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { 
-        "items.itemStatus": "delivered",
-        "createdAt": { $gte: thisWeek }
-      }},
-      { $group: { _id: null, total: { $sum: "$items.totalPrice" } } }
-    ]);
-
-    // Platform revenue (all time)
-    const platformRevenue = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.itemStatus": "delivered" } },
-      { $group: { _id: null, total: { $sum: "$items.totalPrice" } } }
-    ]);
-
-    // Real-time order statuses
-    const pendingOrdersCount = await Order.countDocuments({ orderStatus: 'pending' });
-    const processingOrdersCount = await Order.countDocuments({ orderStatus: 'processing' });
-    const deliveredOrdersCount = await Order.countDocuments({ orderStatus: 'delivered' });
-
-    // Pending items awaiting merchant assignment
-    const unassignedItemsCount = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { 
-        "items.assignedMerchantId": { $exists: false },
-        "items.itemStatus": "pending"
-      } },
-      { $count: "count" }
-    ]);
-
-    // Pending merchant approvals
-    const pendingMerchants = await Merchant.countDocuments({ activeStatus: 'pending' });
-
-    // Pending user approvals (if any approval system exists)
-    const pendingUsers = await User.countDocuments({ status: 'pending' });
-
-    // Low stock products (stock < 10)
-    const lowStockProducts = await Product.countDocuments({ 
-      $expr: { $lt: ["$totalStock", 10] }
-    });
-
-    // Active merchants (recently active)
-    const recentlyActiveMerchants = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { 
-        "items.assignedMerchantId": { $ne: null },
-        "createdAt": { $gte: thisWeek }
-      }},
-      { $group: { _id: "$items.assignedMerchantId" } },
-      { $count: "count" }
-    ]);
-
-    // Most selling products
-    const topProducts = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.itemStatus": "delivered" } },
-      {
-        $group: {
-          _id: "$items.productId",
-          productName: { $first: "$items.productName" },
-          totalSold: { $sum: "$items.quantity" },
-          totalRevenue: { $sum: "$items.totalPrice" }
-        }
-      },
-      { $sort: { totalSold: -1 } },
-      { $limit: 5 }
-    ]);
-
-    // Top merchants by revenue
-    const topMerchants = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.itemStatus": "delivered", "items.assignedMerchantId": { $ne: null } } },
-      {
-        $group: {
-          _id: "$items.assignedMerchantId",
-          totalRevenue: { $sum: "$items.totalPrice" },
-          totalOrders: { $sum: 1 }
-        }
-      },
-      { $sort: { totalRevenue: -1 } },
-      { $limit: 5 },
-      {
-        $lookup: {
-          from: 'merchants',
-          localField: '_id',
-          foreignField: '_id',
-          as: 'merchantInfo'
-        }
-      },
-      { $unwind: '$merchantInfo' }
-    ]);
-
-    // Recent orders
-    const recentOrders = await Order.find()
-      .populate('customerId', 'name email')
-      .sort({ createdAt: -1 })
-      .limit(10)
-      .lean();
-
-    // Monthly revenue trend (last 6 months)
-    const sixMonthsAgo = new Date();
-    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-
-    const monthlyRevenue = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { 
-        "items.itemStatus": "delivered",
-        "createdAt": { $gte: sixMonthsAgo }
-      }},
-      {
-        $group: {
-          _id: {
-            year: { $year: "$createdAt" },
-            month: { $month: "$createdAt" }
-          },
-          revenue: { $sum: "$items.totalPrice" },
-          orders: { $sum: 1 }
-        }
-      },
-      { $sort: { "_id.year": 1, "_id.month": 1 } }
-    ]);
-
-    res.json({
-      summary: {
-        // All-time metrics
-        totalUsers,
-        totalCustomers,
-        totalMerchants,
-        activeMerchants,
-        totalProducts,
-        totalOrders,
-        platformRevenue: platformRevenue[0]?.total || 0,
-        
-        // Today's metrics
-        todaysOrders,
-        todaysRevenue: todaysRevenue[0]?.total || 0,
-        todaysNewUsers,
-        todaysNewMerchants,
-        
-        // Weekly metrics
-        weeklyOrders,
-        weeklyRevenue: weeklyRevenue[0]?.total || 0,
-        
-        // Real-time status counts
-        pendingOrders: pendingOrdersCount,
-        processingOrders: processingOrdersCount,
-        deliveredOrders: deliveredOrdersCount,
-        unassignedItems: unassignedItemsCount[0]?.count || 0,
-        activeThisWeek: recentlyActiveMerchants[0]?.count || 0,
-        
-        // New metrics
-        pendingMerchants,
-        pendingUsers,
-        lowStockItems: lowStockProducts
-      },
-      topProducts,
-      topMerchants,
-      recentOrders,
-      monthlyRevenue,
-      
-      // Additional insights
-      insights: {
-        averageOrderValue: totalOrders > 0 ? Math.round((platformRevenue[0]?.total || 0) / totalOrders) : 0,
-        merchantUtilization: totalMerchants > 0 ? Math.round((activeMerchants / totalMerchants) * 100) : 0,
-        todayGrowth: {
-          orders: todaysOrders,
-          revenue: todaysRevenue[0]?.total || 0,
-          users: todaysNewUsers
-        }
-      }
-    });
-  } catch (error) {
-    console.error('Admin dashboard error:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-/**
- * ---------------------------
- * ADMIN ANALYTICS
- * ---------------------------
- */
-router.get('/analytics/summary', [verifyToken, requireAdmin], async (req, res) => {
-  try {
-    // Count actual items, not orders
-    const totalOrdersCount = await Order.countDocuments();
-    
-    const pendingItemsAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.itemStatus": "pending" } },
-      { $count: "count" }
-    ]);
-    const pendingItems = pendingItemsAgg[0]?.count || 0;
-
-    const processingItemsAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.itemStatus": "processing" } },
-      { $count: "count" }
-    ]);
-    const processingItems = processingItemsAgg[0]?.count || 0;
-
-    const deliveredItemsAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.itemStatus": "delivered" } },
-      { $count: "count" }
-    ]);
-    const deliveredItems = deliveredItemsAgg[0]?.count || 0;
-
-    const totalRevenue = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.itemStatus": "delivered" } },
-      { $group: { _id: null, total: { $sum: "$items.totalPrice" } } }
-    ]);
-
-    res.json({
-      summary: {
-        totalOrders: totalOrdersCount,
-        pendingOrders: pendingItems,
-        processingOrders: processingItems,
-        deliveredOrders: deliveredItems,
-        totalRevenue: totalRevenue[0]?.total || 0
-      }
-    });
-  } catch (error) {
-    console.error('Admin analytics error:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-/**
- * ---------------------------
- * MERCHANT DASHBOARD
- * ---------------------------
- */
-router.get('/merchant/dashboard', [verifyToken, requireMerchantOrAdmin], async (req, res) => {
-  try {
-    const merchant = await Merchant.findById(req.user._id);
-    if (!merchant) return res.status(400).json({ message: 'Merchant not found' });
-
-    // Today's dates
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-
-    // Count actual items, not orders
-    const totalItemsAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": merchant._id } },
-      { $count: "count" }
-    ]);
-    const totalItems = totalItemsAgg[0]?.count || 0;
-
-    // Today's metrics
-    const todaysOrdersAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { 
-        $match: { 
-          "items.assignedMerchantId": merchant._id,
-          "createdAt": { $gte: today, $lt: tomorrow }
-        } 
-      },
-      { $count: "count" }
-    ]);
-    const todaysOrders = todaysOrdersAgg[0]?.count || 0;
-
-    const todaysRevenueAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { 
-        $match: { 
-          "items.assignedMerchantId": merchant._id,
-          "items.itemStatus": "delivered",
-          "createdAt": { $gte: today, $lt: tomorrow }
-        } 
-      },
-      { $group: { _id: null, total: { $sum: "$items.totalPrice" } } }
-    ]);
-    const todaysRevenue = todaysRevenueAgg[0]?.total || 0;
-
-    const completedTodayAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { 
-        $match: { 
-          "items.assignedMerchantId": merchant._id,
-          "items.itemStatus": "delivered",
-          "updatedAt": { $gte: today, $lt: tomorrow }
-        } 
-      },
-      { $count: "count" }
-    ]);
-    const completedToday = completedTodayAgg[0]?.count || 0;
-
-    // Status counts
-    const pendingAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": merchant._id, "items.itemStatus": "assigned" } },
-      { $count: "count" }
-    ]);
-    const pending = pendingAgg[0]?.count || 0;
-
-    const processingAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": merchant._id, "items.itemStatus": "processing" } },
-      { $count: "count" }
-    ]);
-    const processing = processingAgg[0]?.count || 0;
-
-    const completedAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": merchant._id, "items.itemStatus": "delivered" } },
-      { $count: "count" }
-    ]);
-    const completed = completedAgg[0]?.count || 0;
-
-    // Total revenue
-    const totalRevenueAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { 
-        $match: { 
-          "items.assignedMerchantId": merchant._id,
-          "items.itemStatus": "delivered"
-        } 
-      },
-      { $group: { _id: null, total: { $sum: "$items.totalPrice" } } }
-    ]);
-    const totalRevenue = totalRevenueAgg[0]?.total || 0;
-
-    // Unassigned orders available
-    const unassignedOrdersAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": null, "items.itemStatus": "pending" } },
-      { $count: "count" }
-    ]);
-    const unassignedOrders = unassignedOrdersAgg[0]?.count || 0;
-
-    // Success rate
-    const totalOrders = totalItems;
-    const successRate = totalOrders > 0 ? Math.round((completed / totalOrders) * 100) : 0;
-
-    // Low stock items (from products this merchant has)
-    const MerchantProduct = require('../models/MerchantProduct');
-    const lowStockItems = await MerchantProduct.countDocuments({
-      merchantId: merchant._id,
-      stock: { $lt: 10 },
-      enabled: true
-    });
-
-    const recentOrders = await Order.find({ 'items.assignedMerchantId': merchant._id })
-      .populate('customerId', 'name phone')
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .lean();
-
-    // Format recent orders for frontend
-    const formattedRecentOrders = recentOrders.map(order => ({
-      _id: order._id,
-      orderNumber: order.orderNumber,
-      customerName: order.customerName,
-      customerPhone: order.customerPhone,
-      totalAmount: order.totalAmount,
-      status: order.orderStatus,
-      createdAt: order.createdAt
-    }));
-
-    res.json({
-      summary: { 
-        totalItems,
-        totalOrders: totalItems,
-        totalRevenue,
-        todaysOrders,
-        todaysRevenue,
-        completedToday,
-        pendingOrders: pending, 
-        processingOrders: processing, 
-        completedOrders: completed,
-        unassignedOrders,
-        lowStockItems,
-        successRate
-      },
-      recentOrders: formattedRecentOrders
-    });
-  } catch (error) {
-    console.error('Merchant dashboard error:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-/**
- * ---------------------------
- * MERCHANT ANALYTICS
- * ---------------------------
- */
-router.get('/merchant/analytics/summary', [verifyToken, requireMerchantOrAdmin], async (req, res) => {
-  try {
-    const merchant = await Merchant.findById(req.user._id);
-    if (!merchant) return res.status(400).json({ message: 'Merchant not found' });
-
-    // Count actual items, not orders
-    const totalItemsAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": merchant._id } },
-      { $count: "count" }
-    ]);
-    const totalItems = totalItemsAgg[0]?.count || 0;
-
-    const pendingAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": merchant._id, "items.itemStatus": "pending" } },
-      { $count: "count" }
-    ]);
-    const pending = pendingAgg[0]?.count || 0;
-
-    const processingAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": merchant._id, "items.itemStatus": "processing" } },
-      { $count: "count" }
-    ]);
-    const processing = processingAgg[0]?.count || 0;
-
-    const deliveredAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": merchant._id, "items.itemStatus": "delivered" } },
-      { $count: "count" }
-    ]);
-    const delivered = deliveredAgg[0]?.count || 0;
-
-    const cancelledAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": merchant._id, "items.itemStatus": "cancelled" } },
-      { $count: "count" }
-    ]);
-    const cancelled = cancelledAgg[0]?.count || 0;
-
-    const totalRevenueAgg = await Order.aggregate([
-      { $unwind: "$items" },
-      { $match: { "items.assignedMerchantId": merchant._id, "items.itemStatus": "delivered" } },
-      { $group: { _id: null, total: { $sum: "$items.totalPrice" } } }
-    ]);
-    const totalRevenue = totalRevenueAgg[0]?.total || 0;
-
-    // Monthly revenue trend (last 6 months)
-    const sixMonthsAgo = new Date();
-    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-
-    const monthlyRevenue = await Order.aggregate([
-      { $unwind: "$items" },
-      { 
-        $match: { 
-          "items.assignedMerchantId": merchant._id,
-          "items.itemStatus": "delivered",
-          "createdAt": { $gte: sixMonthsAgo }
-        }
-      },
-      {
-        $group: {
-          _id: {
-            year: { $year: "$createdAt" },
-            month: { $month: "$createdAt" }
-          },
-          revenue: { $sum: "$items.totalPrice" },
-          count: { $sum: 1 }
-        }
-      },
-      { $sort: { "_id.year": 1, "_id.month": 1 } }
-    ]);
-
-    // Recent orders with full details
-    const recentOrders = await Order.find({ 'items.assignedMerchantId': merchant._id })
-      .populate('customerId', 'name phone email')
-      .sort({ createdAt: -1 })
-      .limit(20)
-      .lean();
-
-    // Format recent orders for frontend
-    const formattedRecentOrders = recentOrders.map(order => ({
-      _id: order._id,
-      orderNumber: order.orderNumber,
-      customerName: order.customerName,
-      customerPhone: order.customerPhone,
-      totalAmount: order.totalAmount,
-      status: order.orderStatus,
-      createdAt: order.createdAt
-    }));
-
-    // Calculate insights
-    const averageOrderValue = totalItems > 0 ? Math.round(totalRevenue / totalItems) : 0;
-    const successRate = totalItems > 0 ? Math.round((delivered / totalItems) * 100) : 0;
-    
-    // Best month calculation
-    let bestMonth = 'N/A';
-    let bestMonthRevenue = 0;
-    if (monthlyRevenue.length > 0) {
-      const bestMonthData = monthlyRevenue.reduce((max, current) => 
-        current.revenue > max.revenue ? current : max
-      );
-      bestMonth = `${bestMonthData._id.year}-${String(bestMonthData._id.month).padStart(2, '0')}`;
-      bestMonthRevenue = bestMonthData.revenue;
-    }
-
-    // Growth rate calculation (current vs previous month)
-    let growthRate = 0;
-    if (monthlyRevenue.length >= 2) {
-      const currentMonth = monthlyRevenue[monthlyRevenue.length - 1];
-      const previousMonth = monthlyRevenue[monthlyRevenue.length - 2];
-      if (previousMonth.revenue > 0) {
-        growthRate = Math.round(((currentMonth.revenue - previousMonth.revenue) / previousMonth.revenue) * 100);
-      }
-    }
-
-    res.json({
-      summary: { 
-        totalOrders: totalItems, 
-        pendingOrders: pending, 
-        processingOrders: processing, 
-        deliveredOrders: delivered, 
-        cancelledOrders: cancelled, 
-        totalRevenue 
-      },
-      monthlyRevenue,
-      recentOrders: formattedRecentOrders,
-      insights: {
-        averageOrderValue,
-        successRate,
-        bestMonth,
-        bestMonthRevenue,
-        growthRate
-      }
-    });
-  } catch (error) {
-    console.error('Merchant analytics error:', error);
-    res.status(500).json({ message: 'Server error' });
+    sendError(res, error, 'Admin cancel order error');
   }
 });
 
@@ -2097,287 +1349,133 @@ router.put("/:orderId/assign-merchant", [verifyToken, requireAdmin], async (req,
     const order = await assignMerchantToItem(
       req.params.orderId,
       itemId,
-      merchantId, 
-      { validateMerchant: !!merchantId }
+      merchantId,
+      { validateMerchant: !!merchantId, allowReassign: true }
     );
 
-    res.json({ success: true, order: cleanOrderResponse(order) });
+    res.json({ success: true, order: cleanOrderResponse(order, { viewer: viewerOf(req) }) });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    sendError(res, error, 'Assign merchant error');
   }
 });
 
-
+/**
+ * Assign an order line to a merchant: takes the line's quantity from the merchant's stock for
+ * that size, locks the merchant's own cost on the line, and rebuilds payouts and order status.
+ * Without merchantId the partner is picked by the routing rule (area → zone → citywide).
+ * options.byMerchant: the merchant takes the line itself (claim) — it must serve the order's area.
+ * options.allowReassign (admin): move a line that is assigned but not yet shipped to another
+ * merchant; the previous merchant gets its stock back.
+ * A merchant whose payout on this order is already in a settlement can't take more of its lines.
+ * @throws httpError(400/403/404/409) for business-rule failures
+ */
 async function assignMerchantToItem(orderId, itemId, merchantId, options = { validateMerchant: true }) {
-  // First, get the order to validate item and merchant
   const order = await Order.findById(orderId);
-  if (!order) throw new Error('Order not found');
+  if (!order) throw httpError(404, 'Order not found');
 
-  // Find item to get productId
   const item = order.items.id(itemId);
-  if (!item) throw new Error('Order item not found');
+  if (!item) throw httpError(404, 'Order item not found');
+  if (item.itemStatus === 'cancelled' || item.itemStatus === 'delivered') {
+    throw httpError(409, `Item is already ${item.itemStatus}`);
+  }
+
+  const previousMerchantId = idStr(item.assignedMerchantId);
+  if (previousMerchantId) {
+    if (!options.allowReassign) throw httpError(409, 'Item already assigned to another merchant');
+    if (item.itemStatus === 'shipped') throw httpError(409, 'A shipped item cannot be reassigned');
+    if (lineSettlementLocked(order, item)) throw httpError(409, 'This item is part of a merchant settlement and can no longer be changed');
+    if (merchantId && String(merchantId) === previousMerchantId) throw httpError(409, 'Item is already assigned to this merchant');
+  }
+
+  const product = await Product.findById(item.productId).populate('category', 'name');
+  if (!product) throw httpError(400, 'Product no longer exists');
+  const city = order.deliveryLocation?.city || null;
 
   let merchant;
-
   if (merchantId) {
-    // If manual assignment, validate merchant has this product
     if (options.validateMerchant) {
-      console.log(`🔍 Validating: Does merchant ${merchantId} sell product ${item.productId}?`);
-
-      const productExists = await MerchantProduct.exists({
-        productId: item.productId,
-        merchantId,
-        enabled: true,
-      });
-
-      console.log(`   Result: ${productExists ? '✅ YES' : '❌ NO'}`);
-
-      if (!productExists) {
-        throw new Error('Selected merchant does not sell this product or is inactive');
-      }
-    } else {
-      console.log(`⚠️ Validation SKIPPED for merchant ${merchantId}`);
+      const productExists = await MerchantProduct.exists({ productId: item.productId, merchantId, enabled: true });
+      if (!productExists) throw httpError(400, 'Selected merchant does not sell this product or is inactive');
     }
-
     merchant = await Merchant.findById(merchantId);
-    if (!merchant) throw new Error('Merchant not found');
+    if (!merchant) throw httpError(404, 'Merchant not found');
+    if (!['approved', 'active'].includes(merchant.activeStatus) || merchant.isActive === false) {
+      throw httpError(400, 'Selected merchant is not active');
+    }
+    if (options.byMerchant && !(await merchantServesOrder({ merchant, areaId: order.areaId, city, product }))) {
+      throw httpError(403, 'This order is outside your delivery area');
+    }
   } else {
-    // Auto-assign: pick first available merchant for this product
-    const merchantProducts = await MerchantProduct.find({
-      productId: item.productId,
-      enabled: true,
-    }).populate({
-      path: 'merchantId',
-      match: { activeStatus: 'approved' }
+    merchant = await pickRoutedMerchant({
+      areaId: order.areaId, city, product, variantLabel: item.variantLabel || null, quantity: item.quantity,
+      excludeIds: [previousMerchantId, ...order.merchantPayouts.filter(p => merchantSettlementLocked(order, p.merchantId)).map(p => p.merchantId)]
+        .filter(Boolean)
     });
-
-    const availableMerchants = merchantProducts
-      .map(mp => mp.merchantId)
-      .filter(m => m); // filter out nulls (inactive merchants)
-
-    if (!availableMerchants.length) throw new Error('No merchants available for this product');
-
-    merchant = availableMerchants[0];
-    merchantId = merchant._id;
+    if (!merchant) throw httpError(400, 'No partner serving this delivery area has enough stock for this item');
   }
 
-  // Check and deduct stock BEFORE assigning (with atomic operation)
-  const merchantProduct = await MerchantProduct.findOne({
-    productId: item.productId,
-    merchantId: merchant._id,
-    enabled: true
-  });
-
-  if (!merchantProduct) {
-    throw new Error('Merchant product not found');
+  // Its payout on this order is frozen in a settlement: a new line could never be paid out or delivered
+  if (merchantSettlementLocked(order, merchant._id)) {
+    throw httpError(409, 'This merchant\'s payout for this order is already in a settlement; assign the item to another merchant');
   }
 
-  // For variant products, check variant-specific stock
-  // Fallback: extract variant from productName e.g. "tata steel (8mm)" -> "8mm"
-  const effectiveVariantLabel = item.variantLabel ||
-    (merchantProduct.variantPricing?.length > 0
-      ? (item.productName?.match(/\(([^)]+)\)$/)?.[1] || null)
-      : null);
+  const merchantProduct = await MerchantProduct.findOne({ productId: item.productId, merchantId: merchant._id, enabled: true });
+  if (!merchantProduct) throw httpError(400, 'Merchant product not found');
 
-  let availableStock;
-  if (effectiveVariantLabel) {
-    availableStock = merchantProduct.variantPricing?.find(vp => vp.label === effectiveVariantLabel)?.stock || 0;
-  } else if (merchantProduct.variantPricing?.length > 0) {
-    // Variant-only product, no specific variant info — use total across all variants
-    availableStock = merchantProduct.variantPricing.reduce((sum, vp) => sum + (vp.stock || 0), 0);
-  } else {
-    availableStock = merchantProduct.stock;
-  }
-  console.log(`📦 Stock check: effectiveVariantLabel=${effectiveVariantLabel || 'none'}, availableStock=${availableStock}, required=${item.quantity}`);
-
-  if (availableStock < item.quantity) {
-    throw new Error(`Insufficient stock. Available: ${availableStock}, Required: ${item.quantity}`);
+  const variantLabel = lineVariantLabel(item, merchantProduct);
+  const sizeEntry = variantLabel ? merchantProduct.variantPricing.find(v => v.label === variantLabel) : null;
+  if (merchantProduct.variantPricing?.length && !sizeEntry) {
+    throw httpError(400, `Merchant does not stock size ${variantLabel || '(none)'} of ${item.productName}`);
   }
 
-  // Get the claiming merchant's actual price for this item (locks in the real cost)
-  let claimingMerchantUnitPrice = null;
-  if (effectiveVariantLabel) {
-    const vp = merchantProduct.variantPricing?.find(v => v.label === effectiveVariantLabel);
-    if (vp?.price) claimingMerchantUnitPrice = vp.price;
-  } else if (merchantProduct.price) {
-    claimingMerchantUnitPrice = merchantProduct.price;
-  }
-  // Safety cap: merchant cost must never exceed customer price (prevents negative platform commission)
-  if (claimingMerchantUnitPrice !== null) {
-    claimingMerchantUnitPrice = Math.min(claimingMerchantUnitPrice, item.unitPrice);
+  // Take the stock first (atomic, per size); give it back if the line can't be taken
+  if (!(await deductMerchantStock(merchantProduct, variantLabel, item.quantity))) {
+    const available = sizeEntry ? sizeEntry.stock : merchantProduct.stock;
+    throw httpError(400, `Insufficient stock. Available: ${Math.max(0, available || 0)}, Required: ${item.quantity}`);
   }
 
-  // Build the $set update, including merchant price if available
-  const assignmentUpdate = {
+  // The assigned merchant's own cost (ex-GST, capped at the line price); unknown cost stays unset
+  const rawCost = sizeEntry ? sizeEntry.price : merchantProduct.price;
+  const setFields = {
     'items.$[elem].assignedMerchantId': merchant._id,
-    'items.$[elem].assignedMerchantName': merchant.name || '',
+    'items.$[elem].assignedMerchantName': merchant.name || merchant.businessName || '',
     'items.$[elem].itemStatus': 'assigned'
   };
-  if (claimingMerchantUnitPrice !== null) {
-    assignmentUpdate['items.$[elem].merchantUnitPrice'] = claimingMerchantUnitPrice;
-    assignmentUpdate['items.$[elem].merchantTotalPrice'] = claimingMerchantUnitPrice * item.quantity;
-    console.log(`💲 Locking merchant price for ${item.productName}: ₹${claimingMerchantUnitPrice}/unit`);
+  const unsetFields = {};
+  if (rawCost > 0) {
+    const cost = merchantUnitCost(rawCost, item, order.gstBreakdown?.mode || 'no-gst');
+    setFields['items.$[elem].merchantUnitPrice'] = cost;
+    setFields['items.$[elem].merchantTotalPrice'] = round2(cost * item.quantity);
+  } else {
+    unsetFields['items.$[elem].merchantUnitPrice'] = '';
+    unsetFields['items.$[elem].merchantTotalPrice'] = '';
   }
 
-  // Atomic update: Only assign if item is still unassigned
-  // Using arrayFilters to ensure we update the EXACT item by ID that is also unassigned
-  const updatedOrder = await Order.findOneAndUpdate(
+  // Atomic: only while the line is still as we saw it (same merchant or none, not cancelled/shipped/delivered)
+  // and the merchant's payout isn't locked; bumping the version makes concurrent saves of a stale
+  // copy of this order fail and retry on fresh data.
+  const assigned = await Order.findOneAndUpdate(
     {
       _id: orderId,
-      items: {
-        $elemMatch: {
-          _id: itemId,
-          assignedMerchantId: null  // ← Only update if still unassigned
-        }
-      }
+      items: { $elemMatch: { _id: item._id, assignedMerchantId: previousMerchantId ? item.assignedMerchantId : null, itemStatus: { $in: ['pending', 'approved', 'assigned', 'processing'] } } },
+      merchantPayouts: { $not: { $elemMatch: { merchantId: merchant._id, $or: [{ settlementStatus: { $in: ['processing', 'settled'] } }, { settlementId: { $ne: null } }] } } }
     },
-    { $set: assignmentUpdate },
-    {
-      arrayFilters: [{ 'elem._id': itemId }],
-      new: true
-    }
+    { $set: setFields, ...(Object.keys(unsetFields).length ? { $unset: unsetFields } : {}), $inc: { __v: 1 } },
+    { arrayFilters: [{ 'elem._id': item._id }], new: true }
   );
-
-  if (!updatedOrder) {
-    throw new Error('Item already assigned to another merchant or order not found');
+  if (!assigned) {
+    await restoreLineStock({ ...stockRef(item), assignedMerchantId: String(merchant._id), variantLabel });
+    throw httpError(409, 'Item was changed by someone else (already assigned, cancelled or settled); please refresh');
   }
+  if (previousMerchantId) await restoreLineStock(stockRef(item)); // item still describes the previous assignment
 
-  // Now deduct stock (only if assignment was successful)
-  try {
-    merchantProduct.stock -= item.quantity;
-    await merchantProduct.save();
-
-    console.log(`Stock deducted: ${item.quantity} units of ${item.productName} from merchant ${merchant.name} (ID: ${merchant._id})`);
-  } catch (stockError) {
-    // Rollback the assignment if stock deduction fails
-    await Order.findOneAndUpdate(
-      {
-        _id: orderId,
-        'items._id': itemId
-      },
-      {
-        $set: {
-          'items.$.assignedMerchantId': null,
-          'items.$.assignedMerchantName': '',
-          'items.$.itemStatus': 'pending'
-        }
-      }
-    );
-    console.error('Stock deduction error, rolling back assignment:', stockError);
-    throw new Error(`Failed to deduct stock: ${stockError.message}`);
-  }
-
-  // 🚨 CRITICAL: Calculate and STORE merchant payout when order is accepted
-  // This locks in the financial agreement and prevents price changes from affecting old orders
-  const { calculateMerchantPayout } = require('../utils/merchantPayoutUtils');
-
-  try {
-    const payout = await calculateMerchantPayout(updatedOrder, merchant._id);
-
-    if (payout) {
-      console.log(`💰 Storing payout for merchant ${merchant.name}:`);
-      console.log(`   🚨 amountOwePlatform: ${payout.amountOwePlatform} (type: ${typeof payout.amountOwePlatform})`);
-      console.log(`   platformCommission: ${payout.platformCommission}`);
-      console.log(`   platformFeeShare: ${payout.platformFeeShare}`);
-
-      // Check if payout already exists for this merchant (shouldn't happen, but just in case)
-      const existingPayoutIndex = updatedOrder.merchantPayouts.findIndex(
-        p => p.merchantId.toString() === merchant._id.toString()
-      );
-
-      if (existingPayoutIndex !== -1) {
-        // Update existing payout - SINGLE SOURCE OF TRUTH
-        updatedOrder.merchantPayouts[existingPayoutIndex] = {
-          // Merchant identification
-          merchantId: merchant._id,
-          merchantName: merchant.name || merchant.businessName,
-
-          // Item values
-          itemsCount: payout.itemsCount,
-          itemsBaseValue: payout.itemsBaseValue,
-          itemsCustomerValue: payout.itemsCustomerValue,
-
-          // GST breakdown (NEW)
-          merchantGSTShare: payout.merchantGSTShare || 0,
-          platformGSTShare: payout.platformGSTShare || 0,
-
-          // Revenue shares
-          deliveryShare: payout.deliveryShare,
-          platformDeliveryShare: payout.platformDeliveryShare || 0,
-          platformFeeShare: payout.platformFeeShare,
-          platformPromoShare: payout.platformPromoShare || 0,
-          platformCommission: payout.platformCommission,
-
-          // GST metadata (NEW)
-          gstMode: payout.gstMode || 'no-gst',
-          isDummyGST: payout.isDummyGST || false,
-
-          // Settlement amounts
-          codCollectionAmount: payout.codCollectionAmount,
-          amountOwePlatform: payout.amountOwePlatform,
-          netPayout: payout.netPayout,
-
-          // Metadata
-          merchantSharePercent: payout.merchantSharePercent,
-          calculatedAt: new Date(),
-          settlementStatus: 'pending'
-        };
-      } else {
-        // Add new payout - SINGLE SOURCE OF TRUTH
-        updatedOrder.merchantPayouts.push({
-          // Merchant identification
-          merchantId: merchant._id,
-          merchantName: merchant.name || merchant.businessName,
-
-          // Item values
-          itemsCount: payout.itemsCount,
-          itemsBaseValue: payout.itemsBaseValue,
-          itemsCustomerValue: payout.itemsCustomerValue,
-
-          // GST breakdown (NEW)
-          merchantGSTShare: payout.merchantGSTShare || 0,
-          platformGSTShare: payout.platformGSTShare || 0,
-
-          // Revenue shares
-          deliveryShare: payout.deliveryShare,
-          platformDeliveryShare: payout.platformDeliveryShare || 0,
-          platformFeeShare: payout.platformFeeShare,
-          platformPromoShare: payout.platformPromoShare || 0,
-          platformCommission: payout.platformCommission,
-
-          // GST metadata (NEW)
-          gstMode: payout.gstMode || 'no-gst',
-          isDummyGST: payout.isDummyGST || false,
-
-          // Settlement amounts
-          codCollectionAmount: payout.codCollectionAmount,
-          amountOwePlatform: payout.amountOwePlatform,
-          netPayout: payout.netPayout,
-
-          // Metadata
-          merchantSharePercent: payout.merchantSharePercent,
-          calculatedAt: new Date(),
-          settlementStatus: 'pending'
-        });
-      }
-
-      await updatedOrder.save();
-      console.log(`✅ Payout stored successfully for merchant ${merchant.name}`);
-    }
-  } catch (payoutError) {
-    console.error('❌ Failed to calculate/store payout (non-critical):', payoutError);
-    // Don't throw - payout calculation failure shouldn't block assignment
-  }
-
-  // Update overall order status if all items are assigned
-  const finalOrder = await Order.findById(orderId);
-  const allAssigned = finalOrder.items.every(i => i.itemStatus === 'assigned');
-  if (allAssigned) {
-    finalOrder.orderStatus = 'assigned';
-    await finalOrder.save();
-  }
-
-  return finalOrder;
+  // Payouts and status from the committed assignment (retried if another change lands meanwhile)
+  const { order: updated } = await updateOrderWithRetry(orderId, async (fresh) => {
+    fresh.orderStatus = Order.deriveOrderStatus(fresh.items);
+    await syncMerchantPayouts(fresh);
+    return {};
+  });
+  return updated;
 }
 
 
@@ -2546,8 +1644,17 @@ router.get('/status/unassigned', [verifyToken, requireMerchantOrAdmin], async (r
     }
 
     // ========== FILTER AND FORMAT RESPONSE ==========
-    const { calculateMerchantPayout } = require('../utils/merchantPayoutUtils');
-
+    // Only lines this merchant may claim: it must serve the order's area/zone (or be a Ranchi citywide partner)
+    const productCache = new Map();
+    const productFor = async (id) => {
+      const key = String(id);
+      if (!productCache.has(key)) productCache.set(key, await Product.findById(id).select('category').populate('category', 'name').lean());
+      return productCache.get(key);
+    };
+    const canClaim = async (order, item) => {
+      const product = await productFor(item.productId);
+      return !!product && merchantServesOrder({ merchant, areaId: order.areaId, city: order.deliveryLocation?.city || null, product });
+    };
     const filteredOrders = await Promise.all(
       unassignedOrders.map(async (order) => {
         const orderObj = order.toObject();
@@ -2564,16 +1671,27 @@ router.get('/status/unassigned', [verifyToken, requireMerchantOrAdmin], async (r
           console.log(`    - WillShow: ${merchantSells && item.itemStatus === 'pending' && item.assignedMerchantId === null}`);
         });
 
-        const filteredItems = orderObj.items.filter(item =>
+        const candidates = orderObj.items.filter(item =>
           merchantProductIds.includes(item.productId.toString()) &&
           item.itemStatus === 'pending' &&
           item.assignedMerchantId === null
         );
+        const filteredItems = [];
+        for (const item of candidates) {
+          if (await canClaim(orderObj, item)) filteredItems.push(item);
+        }
 
         console.log(`  >> Filtered: ${filteredItems.length} items will be shown`);
 
-        // Calculate ESTIMATED merchant payout for these items
-        const estimatedPayout = await calculateMerchantPayout(order, merchant._id);
+        // ESTIMATED payout if this merchant took the shown lines (they are unassigned, so assign them hypothetically)
+        const shownIds = new Set(filteredItems.map(i => String(i._id)));
+        const estimate = filteredItems.length
+          ? await calculateMerchantPayout({
+            ...orderObj,
+            items: orderObj.items.map(i => (shownIds.has(String(i._id)) ? { ...i, assignedMerchantId: merchant._id } : i))
+          }, merchant._id)
+          : null;
+        const estimatedPayout = estimate && (({ merchantItems, ...rest }) => rest)(estimate);
 
         // Get distance info for this order
         const distanceInfo = orderDistances.get(order._id.toString()) || { distance: null, isNearby: true };
@@ -2609,7 +1727,13 @@ router.get('/status/unassigned', [verifyToken, requireMerchantOrAdmin], async (r
     const farCount = validOrders.length - nearbyCount;
     console.log(`\n>> Returning ${validOrders.length} orders to merchant ${merchant.businessName} (${nearbyCount} nearby, ${farCount} city-wide)\n`);
 
-    res.json(cleanOrderResponse(validOrders));
+    // Claim pool: whole-order payout data stays hidden; only this merchant's estimate is attached
+    res.json(validOrders.map(order => ({
+      ...cleanOrderResponse(order),
+      merchantPayout: order.merchantPayout,
+      distance: order.distance,
+      isNearby: order.isNearby
+    })));
   } catch (error) {
     console.error('Unassigned order fetch error:', error);
     res.status(500).json({ message: 'Server error' });
@@ -2622,16 +1746,6 @@ router.get('/status/unassigned', [verifyToken, requireMerchantOrAdmin], async (r
 
 
 
-// Get order by ID (must be placed AFTER the /unassigned route)
-router.get("/:id", async (req, res) => {
-  try {
-    const order = await Order.findById(req.params.id);
-    if (!order) return res.status(404).json({ error: "Order not found" });
-    res.json(cleanOrderResponse(order));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
 
 
 // POST /orders/:orderId/items/:itemId/reject
@@ -2651,7 +1765,7 @@ router.post("/:orderId/items/:itemId/reject", [verifyToken, requireMerchant], as
 
 
 
-// Merchant claims an item
+// Merchant claims an unassigned item: same path as any assignment (size stock, cost lock, payout)
 router.post('/claim', verifyToken, async (req, res) => {
   try {
     if (req.user.role !== 'merchant') {
@@ -2665,57 +1779,12 @@ router.post('/claim', verifyToken, async (req, res) => {
       return res.status(400).json({ message: 'Merchant not found' });
     }
 
-    const order = await Order.findOneAndUpdate(
-      { _id: orderId, "items._id": itemId, "items.assignedMerchantId": null },
-      { $set: { "items.$.assignedMerchantId": merchant._id, "items.$.itemStatus": "assigned" } },
-      { new: true }
-    );
+    const order = await assignMerchantToItem(orderId, itemId, merchant._id, { validateMerchant: true, byMerchant: true });
 
-    if (!order) {
-      return res.status(400).json({ message: 'Item already taken by another merchant' });
-    }
+    res.json({ message: 'Order claimed successfully', order: cleanOrderResponse(order, { viewer: viewerOf(req) }) });
 
-    // Send immediate response with cleaned order
-    res.json({ message: 'Order claimed successfully', order: cleanOrderResponse(order) });
-
-    // Handle stock deduction and logging in background (async, non-blocking)
     setImmediate(async () => {
       try {
-        // Background stock deduction
-        const MerchantProduct = require('../models/MerchantProduct');
-        const item = order.items.id(itemId);
-
-        if (item) {
-          const merchantProduct = await MerchantProduct.findOne({
-            productId: item.productId,
-            merchantId: merchant._id,
-            enabled: true
-          });
-
-          if (merchantProduct) {
-            // Resolve variant label (fallback: extract from productName e.g. "tata steel (8mm)")
-            const deductVariantLabel = item.variantLabel ||
-              (merchantProduct.variantPricing?.length > 0
-                ? (item.productName?.match(/\(([^)]+)\)$/)?.[1] || null)
-                : null);
-
-            if (deductVariantLabel) {
-              // Deduct from variant-specific stock
-              const variantEntry = merchantProduct.variantPricing?.find(vp => vp.label === deductVariantLabel);
-              if (variantEntry && variantEntry.stock >= item.quantity) {
-                variantEntry.stock -= item.quantity;
-                await merchantProduct.save();
-                console.log(`Stock deducted on claim: ${item.quantity} units of ${item.productName} (${deductVariantLabel}) from merchant ${merchant.name}`);
-              }
-            } else if (merchantProduct.stock >= item.quantity) {
-              merchantProduct.stock -= item.quantity;
-              await merchantProduct.save();
-              console.log(`Stock deducted on claim: ${item.quantity} units of ${item.productName} from merchant ${merchant.name}`);
-            }
-          }
-        }
-
-        // Background logging
         await OrderLogService.logOrderEvent(
           'order_claimed',
           order,
@@ -2741,91 +1810,11 @@ router.post('/claim', verifyToken, async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('Claim order error:', error);
-    res.status(500).json({ message: 'Server error' });
+    sendError(res, error, 'Claim order error');
   }
 });
 
 
-
-/**
- * ---------------------------
- * STOCK MANAGEMENT FUNCTIONS
- * ---------------------------
- */
-
-/**
- * Reserve stock for an order by reducing merchant stock
- * NOTE: This function is no longer used as stock is now reduced when merchant accepts the order
- */
-// async function reserveStockForOrder(order) {
-//   for (const item of order.items) {
-//     let remainingQuantity = item.quantity;
-//
-//     // Find merchants with stock for this product
-//     const merchantProducts = await MerchantProduct.find({
-//       productId: item.productId,
-//       enabled: true,
-//       stock: { $gt: 0 }
-//     }).sort({ stock: -1 }); // Start with merchants with most stock
-//
-//     for (const merchantProduct of merchantProducts) {
-//       if (remainingQuantity <= 0) break;
-//
-//       const reserveAmount = Math.min(remainingQuantity, merchantProduct.stock);
-//
-//       // Reduce merchant stock
-//       merchantProduct.stock -= reserveAmount;
-//       await merchantProduct.save();
-//
-//       remainingQuantity -= reserveAmount;
-//
-//       console.log(`Reserved ${reserveAmount} units of ${item.productName} from merchant ${merchantProduct.merchantId}`);
-//     }
-//
-//     if (remainingQuantity > 0) {
-//       console.warn(`Could not fully reserve stock for ${item.productName}. Missing: ${remainingQuantity} units`);
-//     }
-//   }
-// }
-
-/**
- * Reduce stock when order is delivered (if auto-reduce is enabled)
- * NOTE: This function is no longer used as stock is now reduced when merchant accepts the order
- */
-// async function handleStockReductionOnDelivery(orderId, itemId) {
-//   try {
-//     const AppSettings = require('../models/AppSettings');
-//     const settings = await AppSettings.getSettings();
-//
-//     if (!settings.autoReduceStockOnDelivery) {
-//       return; // Auto stock reduction is disabled
-//     }
-//
-//     const order = await Order.findById(orderId);
-//     if (!order) return;
-//
-//     const item = order.items.id(itemId);
-//     if (!item || item.itemStatus !== 'delivered') return;
-//
-//     // Find the merchant product and reduce stock
-//     if (item.assignedMerchantId) {
-//       const merchantProduct = await MerchantProduct.findOne({
-//         merchantId: item.assignedMerchantId,
-//         productId: item.productId
-//       });
-//
-//       if (merchantProduct && merchantProduct.stock >= item.quantity) {
-//         merchantProduct.stock -= item.quantity;
-//         await merchantProduct.save();
-//
-//         console.log(`Auto-reduced ${item.quantity} units of ${item.productName} from merchant ${item.assignedMerchantId} stock`);
-//       }
-//     }
-//   } catch (error) {
-//     console.error('Stock reduction error:', error);
-//   }
-// }
 
 /**
  * ---------------------------
@@ -2837,8 +1826,9 @@ router.get('/:orderId/lifecycle', verifyToken, async (req, res) => {
     const { orderId } = req.params;
 
     const order = await Order.findById(orderId)
-      .select('orderNumber lifecycle customerId customerName orderStatus totalAmount items.merchantId items.assignedMerchantId')
-      .populate('customerId', 'name email phone');
+      .select('orderNumber lifecycle customerId customerName orderStatus totalAmount items._id items.assignedMerchantId')
+      .populate('customerId', 'name email phone')
+      .lean();
 
     if (!order) {
       return res.status(404).json({ message: 'Order not found' });
@@ -2849,27 +1839,28 @@ router.get('/:orderId/lifecycle', verifyToken, async (req, res) => {
     const allowed =
       req.user.role === 'admin' ||
       (req.user.role === 'customer' && order.customerId?._id?.toString() === userId) ||
-      (req.user.role === 'merchant' && order.items.some(
-        (i) => i.merchantId?.toString() === userId || i.assignedMerchantId?.toString() === userId
-      ));
+      (req.user.role === 'merchant' && order.items.some(i => i.assignedMerchantId?.toString() === userId));
     if (!allowed) {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
+    const lifecycle = lifecycleForViewer(order, viewerOf(req));
+    // Merchants get no whole-order total and no customer contact details here
     res.json({
       success: true,
-      order: {
-        orderNumber: order.orderNumber,
-        customerId: order.customerId,
-        customerName: order.customerName,
-        orderStatus: order.orderStatus,
-        totalAmount: order.totalAmount,
-        lifecycle: order.lifecycle || []
-      }
+      order: req.user.role === 'merchant'
+        ? { orderNumber: order.orderNumber, orderStatus: order.orderStatus, lifecycle }
+        : {
+          orderNumber: order.orderNumber,
+          customerId: order.customerId,
+          customerName: order.customerName,
+          orderStatus: order.orderStatus,
+          totalAmount: order.totalAmount,
+          lifecycle
+        }
     });
   } catch (error) {
-    console.error('Error fetching order lifecycle:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+    sendError(res, error, 'Error fetching order lifecycle');
   }
 });
 

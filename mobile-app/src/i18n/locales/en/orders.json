@@ -51,7 +51,9 @@
     "delivery": "Delivery charge",
     "platformFee": "Platform fee",
     "free": "FREE",
-    "appFirstOrder": "🎉 First app order"
+    "appFirstOrder": "🎉 First app order",
+    "gstRate": "GST ({{rate}}%)",
+    "cancelled": "Cancelled"
   },
   "lifecycle": {
     "order_created": "Order placed",
@@ -100,14 +102,16 @@
     }
   },
   "invoice": {
-    "title": "GST Tax Invoice",
+    "title": "Tax Invoice",
     "printError": "Could not open the print dialog",
     "shareUnavailable": "Sharing is not available on this device",
     "dialogTitle": "Invoice #{{number}}",
     "pdfError": "Could not create the invoice PDF",
     "webNotice": "Invoice preview is available in the app. Use Print to view it here.",
     "print": "Print",
-    "share": "Share PDF"
+    "share": "Share PDF",
+    "billOfSupply": "Bill of Supply",
+    "sampleTitle": "Sample Invoice"
   },
   "detail": {
     "title": "Order details",
@@ -120,14 +124,14 @@
     "cancelKeep": "No, Keep Order",
     "cancelYes": "Yes, Cancel Order",
     "placedOn": "Placed on {{date}}",
-    "viewInvoice": "View GST invoice",
+    "viewInvoice": "View bill",
     "status": "Order status",
     "itemsInOrder_one": "{{count}} item in this order",
     "itemsInOrder_other": "{{count}} items in this order",
     "unknownProduct": "Unknown Product",
     "bill": "Bill details",
     "totalAmount": "Total amount",
-    "viewShareInvoice": "View / share GST invoice",
+    "viewShareInvoice": "View / share bill",
     "address": "Delivery address",
     "payment": "Payment",
     "activity": "Order activity",
@@ -137,5 +141,38 @@
     "callUnavailable": "Call support is not available right now",
     "cancelling": "Cancelling...",
     "cancelNote": "Note: Orders that have been delivered cannot be cancelled"
+  },
+  "invoiceDoc": {
+    "taxInvoice": "Tax Invoice",
+    "billOfSupply": "Bill of Supply",
+    "cancelled": "Cancelled",
+    "cancelledNote": "This order was cancelled. Nothing is payable.",
+    "sampleNote": "Sample — preview only. The order number and final amounts are set when you place the order.",
+    "sampleNumber": "Assigned when the order is placed",
+    "seller": "Seller",
+    "phone": "Phone",
+    "number": "Invoice / Order No",
+    "date": "Date",
+    "payment": "Payment",
+    "placeOfSupply": "Place of supply",
+    "billTo": "Bill To",
+    "fulfilledBy": "Fulfilled by",
+    "item": "Item",
+    "qty": "Qty",
+    "rate": "Rate",
+    "amount": "Amount",
+    "taxSummary": "Tax summary",
+    "taxableValue": "Taxable value",
+    "totalGst": "Total GST",
+    "goodsTotal": "Goods total",
+    "delivery": "Delivery charges",
+    "platformFee": "Platform fee",
+    "platformFeeGst": "GST on platform fee @ {{rate}}%",
+    "appFirstOrder": "App first-order discount",
+    "totalPayable": "Total payable",
+    "amountInWords": "Amount in words",
+    "noGstCharged": "No GST is charged on this bill.",
+    "codNote": "Cash on delivery: pay this amount when your order is delivered.",
+    "computerGenerated": "This is a computer-generated bill and does not need a signature."
   }
 }

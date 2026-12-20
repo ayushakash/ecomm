@@ -207,14 +207,6 @@ describe('E-commerce Platform Integration Tests', () => {
       expect(toggleResponse.body).toHaveProperty('success', true);
       expect(toggleResponse.body.product).toHaveProperty('enabled', false);
 
-      // 7. Merchant views dashboard
-      const dashboardResponse = await request(app)
-        .get('/api/orders/merchant/dashboard')
-        .set('Authorization', `Bearer ${merchantToken}`)
-        .expect(200);
-
-      expect(dashboardResponse.body).toHaveProperty('success', true);
-      expect(dashboardResponse.body).toHaveProperty('dashboard');
     });
   });
 
@@ -250,15 +242,6 @@ describe('E-commerce Platform Integration Tests', () => {
 
       expect(ordersResponse.body).toHaveProperty('success', true);
       expect(ordersResponse.body).toHaveProperty('orders');
-
-      // 5. Admin views analytics
-      const analyticsResponse = await request(app)
-        .get('/api/orders/analytics/summary')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-
-      expect(analyticsResponse.body).toHaveProperty('success', true);
-      expect(analyticsResponse.body).toHaveProperty('analytics');
 
       // 6. Admin manages user status
       const user = await createTestUser();

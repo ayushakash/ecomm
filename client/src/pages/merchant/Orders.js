@@ -1,10 +1,12 @@
 import { useState, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { orderAPI } from "../../services/api";
 import { useLocation } from 'react-router-dom';
 import ResponsiveTable from "../../components/ui/ResponsiveTable";
+import ListPager from "../../components/ui/ListPager";
 import MerchantOrderCard from "../../components/ui/MerchantOrderCard";
 import MerchantOrderDetailsModal from "../../components/modals/MerchantOrderDetailsModal";
+import { formatRupees } from '../../utils/money';
 
 const Orders = () => {
   const queryClient = useQueryClient();
@@ -28,18 +30,20 @@ const Orders = () => {
     }
   }, [location.search]);
 
-  // Fetch my assigned orders
+  // Fetch my assigned orders (server-paged, 20 per page, searchable)
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const myOrdersKey = ["merchant-orders", page, search];
   const {
     data: orderList,
     isLoading: isLoadingMy,
     error: errorMy,
   } = useQuery({
-    queryKey: ["merchant-orders"],
-    queryFn: () => orderAPI.getOrders(),
+    queryKey: myOrdersKey,
+    queryFn: () => orderAPI.getOrders({ page, limit: 20, ...(search ? { q: search } : {}) }),
     enabled: tab === "my",
+    placeholderData: keepPreviousData,
   });
-
-  console.log(orderList)
 
   // Fetch unassigned orders
   const {
@@ -75,7 +79,7 @@ const Orders = () => {
 
       // Snapshot the previous values
       const previousUnassigned = queryClient.getQueryData(["unassigned-orders"]);
-      const previousMerchant = queryClient.getQueryData(["merchant-orders"]);
+      const previousMerchant = queryClient.getQueryData(myOrdersKey);
 
       // Convert itemIds to array if it's a single item
       const itemIdArray = Array.isArray(itemIds) ? itemIds : [itemIds];
@@ -97,7 +101,7 @@ const Orders = () => {
         });
 
         // Add to merchant orders (if merchant orders are loaded)
-        queryClient.setQueryData(["merchant-orders"], (old) => {
+        queryClient.setQueryData(myOrdersKey, (old) => {
           if (!old?.orders) return old;
 
           // Find the accepted items from unassigned orders
@@ -152,7 +156,7 @@ const Orders = () => {
         queryClient.setQueryData(["unassigned-orders"], context.previousUnassigned);
       }
       if (context?.previousMerchant) {
-        queryClient.setQueryData(["merchant-orders"], context.previousMerchant);
+        queryClient.setQueryData(myOrdersKey, context.previousMerchant);
       }
       alert("Failed to respond. Changes have been reverted.");
     },
@@ -186,13 +190,13 @@ const Orders = () => {
       await queryClient.cancelQueries(["merchant-orders"]);
 
       // Snapshot the previous value
-      const previousOrders = queryClient.getQueryData(["merchant-orders"]);
+      const previousOrders = queryClient.getQueryData(myOrdersKey);
 
       // Convert itemIds to array if it's a single item
       const itemIdArray = Array.isArray(itemIds) ? itemIds : [itemIds];
 
       // Optimistically update the cache
-      queryClient.setQueryData(["merchant-orders"], (old) => {
+      queryClient.setQueryData(myOrdersKey, (old) => {
         if (!old?.orders) return old;
 
         return {
@@ -221,7 +225,7 @@ const Orders = () => {
       console.error("Failed to update:", err);
       // Rollback optimistic update on error
       if (context?.previousOrders) {
-        queryClient.setQueryData(["merchant-orders"], context.previousOrders);
+        queryClient.setQueryData(myOrdersKey, context.previousOrders);
       }
       alert("Failed to update status. Changes have been reverted.");
     },
@@ -376,14 +380,14 @@ const Orders = () => {
                   {order.merchantPayout ? (
                     <div className="text-sm">
                       <div className="font-semibold text-green-600">
-                        ₹{order.merchantPayout.codCollectionAmount?.toLocaleString()}
+                        {formatRupees(order.merchantPayout.codCollectionAmount)}
                       </div>
                       <div className="text-xs text-gray-500">
                         Your COD
                       </div>
                     </div>
                   ) : (
-                    <div className="text-sm">₹{order.totalAmount?.toLocaleString()}</div>
+                    <div className="text-sm">{formatRupees(order.totalAmount)}</div>
                   )}
                 </td>
                 <td className="px-4 py-2">
@@ -460,10 +464,10 @@ const Orders = () => {
                                   </span>
                                 </td>
                                 <td className="px-3 py-2 text-right text-gray-600">
-                                  ₹{(item.unitPrice || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {formatRupees(item.unitPrice)}
                                 </td>
                                 <td className="px-3 py-2 text-right font-medium text-gray-900">
-                                  ₹{((item.unitPrice || 0) * (item.quantity || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {formatRupees(item.totalPrice ?? (item.unitPrice || 0) * (item.quantity || 0))}
                                 </td>
                               </tr>
                             ))}
@@ -478,6 +482,15 @@ const Orders = () => {
           )}
         />
       ) : (
+        <>
+        <ListPager
+          page={page}
+          totalPages={orderList?.totalPages}
+          total={orderList?.total}
+          onPage={setPage}
+          onSearch={(q) => { setSearch(q); setPage(1); }}
+          searchPlaceholder="Order no., customer name or phone"
+        />
         <ResponsiveTable
           data={orderList?.orders || []}
           loading={isLoadingMy}
@@ -545,14 +558,14 @@ const Orders = () => {
                   {order.merchantPayout ? (
                     <div className="text-sm">
                       <div className="font-semibold text-green-600">
-                        ₹{order.merchantPayout.codCollectionAmount?.toLocaleString()}
+                        {formatRupees(order.merchantPayout.codCollectionAmount)}
                       </div>
                       <div className="text-xs text-gray-500">
                         COD Collection
                       </div>
                     </div>
                   ) : (
-                    <div className="text-sm">₹{order.totalAmount?.toLocaleString()}</div>
+                    <div className="text-sm">{formatRupees(order.totalAmount)}</div>
                   )}
                 </td>
                 <td className="px-4 py-2">
@@ -663,10 +676,10 @@ const Orders = () => {
                                   </span>
                                 </td>
                                 <td className="px-3 py-2 text-right text-gray-600">
-                                  ₹{(item.unitPrice || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {formatRupees(item.unitPrice)}
                                 </td>
                                 <td className="px-3 py-2 text-right font-medium text-gray-900">
-                                  ₹{((item.unitPrice || 0) * (item.quantity || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {formatRupees(item.totalPrice ?? (item.unitPrice || 0) * (item.quantity || 0))}
                                 </td>
                                 <td className="px-3 py-2 text-center">
                                   <span className={`px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(item.itemStatus)}`}>
@@ -685,6 +698,7 @@ const Orders = () => {
             </>
           )}
         />
+        </>
       )}
       </div>
 

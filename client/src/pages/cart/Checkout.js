@@ -13,6 +13,9 @@ import AddressFormModal from '../../components/modals/AddressFormModal';
 import analytics from '../../services/analytics';
 import { isWithinDeliveryHours, getDeliveryWindowMessage, DELIVERY_WINDOW_LABEL } from '../../utils/deliveryHours';
 import { bulkUnitPrice, groupQuantities, lineTotal } from '../../utils/bulkPricing';
+import { formatAmount, freeDeliveryShortfall, serverLine, showGstIncludedNote, showGstLines } from '../../utils/pricingUtils';
+import { formatRupees, normalizeGstin, previewToOrder } from '../../utils/invoice';
+import InvoiceModal from '../../components/invoice/InvoiceModal';
 import {
   MapPinIcon,
   PlusIcon,
@@ -33,7 +36,7 @@ const Checkout = () => {
   const { t } = useTranslation('checkout');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { cart, clearCart, cartCity } = useCart();
+  const { cart, clearCart, cartCity, applyServerPrices } = useCart();
   // Bulk tiers count all sizes of a product together
   const groupQty = groupQuantities(cart);
   const { user, setUser, sendLinkPhoneOTP, linkPhone } = useAuth();
@@ -58,6 +61,7 @@ const Checkout = () => {
   const [showAddressSelection, setShowAddressSelection] = useState(false);
   const [showAddAddressForm, setShowAddAddressForm] = useState(false);
   const [requireGSTBill, setRequireGSTBill] = useState(false);
+  const [buyerGstin, setBuyerGstin] = useState('');
   const [showInvoice, setShowInvoice] = useState(false);
 
   // Phone verification modal state (for Google-auth users without a phone)
@@ -78,12 +82,27 @@ const Checkout = () => {
     })), [cart]
   );
 
-  // Get dynamic pricing from backend using new endpoint
-  const { data: pricingData, isLoading: pricingLoading } = useQuery({
+  // Server pricing for the selected address — always fresh (admin price edits, address/area changes)
+  const { data: pricingData, isLoading: pricingLoading, refetch: refetchPricing } = useQuery({
     queryKey: ['checkout-pricing', cartItems, selectedAddress?._id, areaId],
     queryFn: () => orderAPI.calculateCartTotals(cartItems, formData.customerArea, selectedAddress?._id, areaId),
-    enabled: cart.length > 0
+    enabled: cart.length > 0,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true
   });
+
+  // The server's prices become the cart's; tell the customer when one moved
+  useEffect(() => {
+    if (!pricingData) return;
+    applyServerPrices(pricingData).forEach((c) => {
+      toast(t('summary.priceChanged', {
+        name: c.variantLabel ? `${c.name} (${c.variantLabel})` : c.name,
+        from: formatAmount(c.from),
+        to: formatAmount(c.to)
+      }), { icon: '⚠️', duration: 6000 });
+    });
+  }, [pricingData]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fetch saved addresses
   const { data: addressesData, isLoading: addressesLoading, refetch: refetchAddresses } = useQuery({
@@ -99,19 +118,17 @@ const Checkout = () => {
     enabled: !!user,
   });
 
-  // Auto-select default address when addresses are loaded
+  // Auto-select the address the cart was priced for (header selection), else the default, else the first
   useEffect(() => {
-    if (addressesData?.addresses?.length > 0 && !selectedAddress) {
-      // First try to find and select the default address
-      const defaultAddress = addressesData.addresses.find(addr => addr.isDefault);
-      if (defaultAddress) {
-        setSelectedAddress(defaultAddress);
-      } else {
-        // If no default address, select the first one
-        setSelectedAddress(addressesData.addresses[0]);
-      }
+    const list = addressesData?.addresses || [];
+    if (list.length > 0 && !selectedAddress) {
+      setSelectedAddress(
+        list.find(addr => addr._id === contextSelectedAddress?._id)
+        || list.find(addr => addr.isDefault)
+        || list[0]
+      );
     }
-  }, [addressesData, selectedAddress]);
+  }, [addressesData, selectedAddress, contextSelectedAddress]);
 
   // Track begin checkout when page loads with cart items
   useEffect(() => {
@@ -122,6 +139,10 @@ const Checkout = () => {
   }, []); // Only track once when component mounts
 
   const subtotal = cart.reduce((sum, item) => sum + lineTotal(item, groupQty.get(item._id)), 0);
+
+  // A GST invoice only exists when GST is charged
+  const gstCharged = !!pricingData && pricingData.gstBreakdown?.mode !== 'no-gst';
+  const wantsGstInvoice = requireGSTBill && gstCharged;
 
   // Use dynamic pricing from backend (no fallback to avoid incorrect calculations)
   const finalPricing = pricingData || {
@@ -192,6 +213,12 @@ const Checkout = () => {
       if (err.response?.status === 401) {
         toast.error(t('toast.loginToOrder'));
         navigate('/login');
+      } else if (err.response?.status === 409 && err.response.data?.code === 'PRICE_CHANGED') {
+        // Prices moved since the customer saw the total: show the new numbers, don't place silently
+        refetchPricing();
+        toast.error(t('toast.priceChanged'), { duration: 7000 });
+      } else if (err.response?.status === 400 && err.response.data?.message) {
+        toast.error(err.response.data.message, { duration: 6000 });
       } else {
         alert(t('toast.orderFailed'));
       }
@@ -349,9 +376,24 @@ const Checkout = () => {
       return;
     }
 
-    console.log('Selected Address:', selectedAddress);
-    console.log('Cart:', cart);
-    console.log('Delivery Location:', deliveryLocation);
+    if (!pricingData) {
+      blocked('pricing_not_ready');
+      toast.error(t('toast.pricingNotReady'));
+      return;
+    }
+
+    if (pricingData.belowMinimumOrder) {
+      blocked('below_minimum');
+      toast.error(t('toast.belowMinimum', { minimum: formatAmount(pricingData.minimumOrderValue) }));
+      return;
+    }
+
+    const gstin = wantsGstInvoice && buyerGstin.trim() ? normalizeGstin(buyerGstin) : '';
+    if (wantsGstInvoice && buyerGstin.trim() && !gstin) {
+      blocked('invalid_gstin');
+      toast.error(t('gst.invalidGstin'));
+      return;
+    }
 
     const orderData = {
       customerName: selectedAddress.fullName,
@@ -362,22 +404,11 @@ const Checkout = () => {
       deliveryInstructions: formData.deliveryInstructions,
       deliveryLocation: deliveryLocation || null,
       addressId: selectedAddress._id,
-      ...(areaId ? { areaId } : {}),
-      requireGSTBill: requireGSTBill,
-      items: cart.map(item => ({
-        productId: item._id,
-        productName: item.name,
-        unitPrice: bulkUnitPrice(item, item.price, groupQty.get(item._id), item.variantLabel),
-        quantity: item.quantity,
-        unit: item.unit,
-        sku: item.sku,
-        variantLabel: item.variantLabel || null,
-        totalPrice: lineTotal(item, groupQty.get(item._id))
-      })),
-      subtotal: finalPricing.subtotal,
-      tax: finalPricing.tax,
-      deliveryCharge: finalPricing.deliveryCharges,
-      totalAmount: finalPricing.totalAmount
+      gstInvoiceRequested: wantsGstInvoice,
+      buyerGstin: gstin,
+      // The server prices the order itself; it refuses (409) if the total moved from what the customer saw
+      items: cartItems,
+      expectedTotalAmount: pricingData.totalAmount
     };
 
     // Orders are accepted 24x7, but delivery only happens 8 AM - 7 PM.
@@ -711,7 +742,11 @@ const Checkout = () => {
           
           {/* Cart Items */}
           <div className="space-y-4 mb-6">
-            {cart.map((item, index) => (
+            {cart.map((item, index) => {
+              const line = serverLine(pricingData, item);
+              const unitShown = line ? line.unitPrice : bulkUnitPrice(item, item.price, groupQty.get(item._id), item.variantLabel);
+              const lineShown = line ? line.totalPrice : lineTotal(item, groupQty.get(item._id));
+              return (
               <div key={item.cartKey} className={`pb-4 ${index !== cart.length - 1 ? 'border-b border-gray-100' : ''} hover:bg-gray-50 transition-all duration-200 p-3 rounded-xl`}>
                 <div className="flex justify-between items-start gap-3">
                   <div className="flex-1">
@@ -724,65 +759,66 @@ const Checkout = () => {
                       )}
                     </h3>
                     <p className="text-sm text-gray-600">
-                      {item.quantity} x ₹{bulkUnitPrice(item, item.price, groupQty.get(item._id), item.variantLabel).toLocaleString()} <span className="text-xs text-gray-500">{t('summary.perUnit', { unit: item.unit })}</span>
+                      {item.quantity} x {formatRupees(unitShown)} <span className="text-xs text-gray-500">{t('summary.perUnit', { unit: item.unit })}</span>
                     </p>
                   </div>
                   <span className="font-black text-lg text-primary-700">
-                    ₹{lineTotal(item, groupQty.get(item._id)).toLocaleString()}
+                    {formatRupees(lineShown)}
                   </span>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Totals */}
           <div className="border-t-2 border-gray-200 pt-4 space-y-3">
             <div className="flex justify-between items-center">
               <span className="text-gray-600">{t('summary.subtotal', { count: cart.length })}:</span>
-              <span className="font-semibold text-gray-900">₹{finalPricing.subtotal.toLocaleString()}</span>
+              <span className="font-semibold text-gray-900">{formatRupees(finalPricing.subtotal)}</span>
             </div>
 
-            {/* Show GST breakdown only if NOT in no-display mode OR if customer wants GST bill */}
-            {(pricingData?.breakdown?.gstDisplayMode !== 'no-display' || requireGSTBill) && finalPricing.tax > 0 && (
+            {/* GST lines only when GST is charged and the display mode (or a GST invoice request) shows them */}
+            {showGstLines(pricingData, wantsGstInvoice) && (
               <>
-                {finalPricing.subtotalBeforeGST && (
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-500">└─ {t('summary.baseAmount')}:</span>
-                    <span className="text-gray-500">₹{Math.round(finalPricing.subtotalBeforeGST).toLocaleString()}</span>
-                  </div>
-                )}
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-500">└─ {t('summary.baseAmount')}:</span>
+                  <span className="text-gray-500">{formatRupees(finalPricing.subtotalBeforeGST)}</span>
+                </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-500">└─ GST:</span>
-                  <span className="text-gray-500">₹{Math.round(finalPricing.tax).toLocaleString()}</span>
+                  <span className="text-gray-500">{formatRupees(finalPricing.tax)}</span>
                 </div>
               </>
             )}
 
             <div className="flex justify-between">
               <span className="text-gray-600">
-                {t('summary.delivery')} {pricingData?.breakdown?.deliveryConfig?.type === 'threshold' &&
-                        finalPricing.subtotal >= pricingData.breakdown.deliveryConfig.freeDeliveryThreshold ?
-                        `(${t('summary.free')})` : ''}:
+                {t('summary.delivery')} {pricingData && pricingData.deliveryCharges === 0 ? `(${t('summary.free')})` : ''}:
               </span>
-              <span className="font-medium">₹{Math.round(finalPricing.deliveryCharges).toLocaleString()}</span>
+              <span className="font-medium">{formatRupees(finalPricing.deliveryCharges)}</span>
             </div>
-            {pricingData?.breakdown?.deliveryConfig?.type === 'threshold' &&
-             pricingData.breakdown.deliveryConfig.freeDeliveryThreshold > 0 &&
-             finalPricing.subtotal < pricingData.breakdown.deliveryConfig.freeDeliveryThreshold && (
+            {freeDeliveryShortfall(pricingData) > 0 && (
               <div className="text-xs text-primary-700 bg-primary-50 rounded-lg px-3 py-2">
-                {t('summary.addForFreeDelivery', { amount: (pricingData.breakdown.deliveryConfig.freeDeliveryThreshold - finalPricing.subtotal).toLocaleString() })}
+                {t('summary.addForFreeDelivery', { amount: formatAmount(freeDeliveryShortfall(pricingData)) })}
               </div>
             )}
-            {finalPricing.platformFee && finalPricing.platformFee > 0 && (
+            {finalPricing.platformFee > 0 && (
               <div className="flex justify-between">
                 <span className="text-gray-600">{t('summary.platformFee')}:</span>
-                <span className="font-medium">₹{Math.round(finalPricing.platformFee).toLocaleString()}</span>
+                <span className="font-medium">{formatRupees(finalPricing.platformFee)}</span>
+              </div>
+            )}
+            {pricingData?.appFirstOrderDiscount > 0 && (
+              <div className="flex justify-between text-green-700">
+                <span>{t('summary.appFirstOrder')}:</span>
+                <span className="font-medium">−{formatRupees(pricingData.appFirstOrderDiscount)}</span>
               </div>
             )}
             <div className="flex justify-between items-center text-lg sm:text-xl font-bold border-t-2 border-gray-300 pt-4 mt-3">
               <span className="text-gray-900">{t('summary.total')}:</span>
               <div className="text-right">
-                <span className="text-2xl font-bold text-gray-900">₹{Math.round(finalPricing.totalAmount).toLocaleString()}</span>
+                <span className="text-2xl font-bold text-gray-900">{formatRupees(finalPricing.totalAmount)}</span>
                 {pricingLoading && (
                   <div className="text-xs text-primary-600 mt-1 animate-pulse">{t('summary.updatingPrices')}</div>
                 )}
@@ -790,7 +826,7 @@ const Checkout = () => {
             </div>
 
             {/* Info message when no-display mode is active */}
-            {pricingData?.breakdown?.gstDisplayMode === 'no-display' && !requireGSTBill && (
+            {showGstIncludedNote(pricingData, wantsGstInvoice) && (
               <div className="flex items-start gap-1.5 text-xs text-gray-500 bg-gray-50 p-3 rounded-lg">
                 <InformationCircleIcon className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
                 {t('summary.gstIncludedHint')}
@@ -798,7 +834,8 @@ const Checkout = () => {
             )}
           </div>
 
-          {/* GST Bill Checkbox */}
+          {/* GST Bill Checkbox — only when GST is charged */}
+          {gstCharged && (
           <div className="border-t border-gray-100 pt-5 mt-5">
             <label className="flex items-start gap-3 cursor-pointer">
               <input
@@ -818,6 +855,23 @@ const Checkout = () => {
               </div>
             </label>
             {requireGSTBill && (
+              <div className="mt-3">
+                <label htmlFor="buyerGstin" className="block text-xs font-semibold text-gray-700 mb-1">{t('gst.buyerGstin')}</label>
+                <input
+                  id="buyerGstin"
+                  type="text"
+                  value={buyerGstin}
+                  maxLength={15}
+                  onChange={(e) => setBuyerGstin(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, ''))}
+                  placeholder="20ABCDE1234F1Z5"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm uppercase tracking-wide focus:border-primary-500 focus:ring-primary-500"
+                />
+                <p className={`text-xs mt-1 ${buyerGstin && !normalizeGstin(buyerGstin) ? 'text-red-600' : 'text-gray-500'}`}>
+                  {buyerGstin && !normalizeGstin(buyerGstin) ? t('gst.invalidGstin') : t('gst.buyerGstinHint')}
+                </p>
+              </div>
+            )}
+            {requireGSTBill && pricingData && (
               <button
                 type="button"
                 onClick={() => setShowInvoice(true)}
@@ -828,6 +882,7 @@ const Checkout = () => {
               </button>
             )}
           </div>
+          )}
         </div>
       </div>
     </div>
@@ -934,180 +989,23 @@ const Checkout = () => {
       />
 
 
-      {/* Sample Invoice Modal */}
-      {showInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="p-6 sm:p-8">
-              {/* Invoice Header */}
-              <div className="flex justify-between items-start mb-8 pb-6 border-b-2 border-gray-200">
-                <div>
-                  <h1 className="text-3xl sm:text-4xl font-black text-primary-700 mb-2">📄 {t('sample.title')}</h1>
-                  <p className="text-sm text-gray-600 font-medium">{t('sample.subtitle')}</p>
-                </div>
-                <button
-                  onClick={() => setShowInvoice(false)}
-                  aria-label={t('close')}
-                  className="text-gray-400 hover:text-gray-600 text-2xl font-bold transition-colors duration-150"
-                >
-                  ✕
-                </button>
-              </div>
-
-              {/* Company Details */}
-              <div className="grid grid-cols-2 gap-8 mb-8">
-                <div>
-                  <h3 className="font-semibold text-gray-900 mb-2">{t('sample.from')}:</h3>
-                  <p className="text-sm text-gray-800 font-semibold">{t('sample.companyName')}</p>
-                  <p className="text-sm text-gray-600">123 Business Street</p>
-                  <p className="text-sm text-gray-600">City, State - 123456</p>
-                  <p className="text-sm text-gray-600 mt-2">GSTIN: 22AAAAA0000A1Z5</p>
-                  <p className="text-sm text-gray-600">{t('invoice.phoneLabel')}: +91 1234567890</p>
-                </div>
-                <div>
-                  <h3 className="font-semibold text-gray-900 mb-2">{t('invoice.billTo')}:</h3>
-                  <p className="text-sm text-gray-800 font-semibold">{selectedAddress?.fullName || user?.name || t('sample.customerName')}</p>
-                  <p className="text-sm text-gray-600">{selectedAddress?.addressLine1 || t('sample.addressLine1')}</p>
-                  {selectedAddress?.addressLine2 && (
-                    <p className="text-sm text-gray-600">{selectedAddress.addressLine2}</p>
-                  )}
-                  <p className="text-sm text-gray-600">
-                    {selectedAddress?.area || t('sample.area')}, {selectedAddress?.city || t('sample.city')} - {selectedAddress?.pincode || '000000'}
-                  </p>
-                  <p className="text-sm text-gray-600 mt-2">{t('invoice.phoneLabel')}: {selectedAddress?.phoneNumber || user?.phone || 'N/A'}</p>
-                </div>
-              </div>
-
-              {/* Invoice Details */}
-              <div className="grid grid-cols-3 gap-4 mb-8 p-4 bg-gray-50 rounded-lg">
-                <div>
-                  <p className="text-xs text-gray-600">{t('sample.invoiceNumber')}</p>
-                  <p className="text-sm font-semibold text-gray-900">INV-{Date.now().toString().slice(-8)}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-gray-600">{t('invoice.date')}</p>
-                  <p className="text-sm font-semibold text-gray-900">{new Date().toLocaleDateString('en-IN')}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-gray-600">{t('invoice.paymentMethod')}</p>
-                  <p className="text-sm font-semibold text-gray-900">{formData.paymentMethod.toUpperCase()}</p>
-                </div>
-              </div>
-
-              {/* Items Table */}
-              <div className="mb-8">
-                <table className="w-full">
-                  <thead className="bg-gray-100 border-b-2 border-gray-300">
-                    <tr>
-                      <th className="text-left p-3 text-sm font-semibold text-gray-700">#</th>
-                      <th className="text-left p-3 text-sm font-semibold text-gray-700">{t('invoice.table.description')}</th>
-                      <th className="text-right p-3 text-sm font-semibold text-gray-700">HSN/SAC</th>
-                      <th className="text-right p-3 text-sm font-semibold text-gray-700">{t('invoice.table.qty')}</th>
-                      <th className="text-right p-3 text-sm font-semibold text-gray-700">{t('sample.rate')}</th>
-                      <th className="text-right p-3 text-sm font-semibold text-gray-700">GST %</th>
-                      <th className="text-right p-3 text-sm font-semibold text-gray-700">{t('sample.amount')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cart.map((item, index) => {
-                      const unitPrice = bulkUnitPrice(item, item.price, groupQty.get(item._id), item.variantLabel);
-                      const itemTotal = unitPrice * item.quantity;
-                      const gstRate = item.gstRate || 18;
-
-                      // Extract base price and GST from total (treating price as GST-inclusive)
-                      const rate = gstRate / 100;
-                      const basePrice = unitPrice / (1 + rate);
-                      const gstAmount = unitPrice - basePrice;
-
-                      return (
-                        <tr key={item.cartKey} className="border-b border-gray-200">
-                          <td className="p-3 text-sm text-gray-600">{index + 1}</td>
-                          <td className="p-3 text-sm text-gray-900">
-                            <div className="font-medium">
-                              {item.name}
-                              {item.variantLabel && (
-                                <span className="ml-1.5 text-xs text-primary-600 font-semibold">({item.variantLabel})</span>
-                              )}
-                            </div>
-                            <div className="text-xs text-gray-500">SKU: {item.sku || 'N/A'}</div>
-                          </td>
-                          <td className="p-3 text-sm text-gray-600 text-right">-</td>
-                          <td className="p-3 text-sm text-gray-600 text-right">{item.quantity} {item.unit}</td>
-                          <td className="p-3 text-sm text-gray-600 text-right">
-                            <div>₹{unitPrice.toFixed(2)}</div>
-                            <div className="text-xs text-gray-500">{t('sample.base')}: ₹{basePrice.toFixed(2)}</div>
-                          </td>
-                          <td className="p-3 text-sm text-gray-600 text-right">
-                            <div>{gstRate}%</div>
-                            <div className="text-xs text-gray-500">₹{gstAmount.toFixed(2)}</div>
-                          </td>
-                          <td className="p-3 text-sm text-gray-900 font-medium text-right">₹{itemTotal.toFixed(2)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Summary */}
-              <div className="flex justify-end">
-                <div className="w-80">
-                  <div className="space-y-2">
-                    {finalPricing.subtotalBeforeGST && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-600">{t('invoice.taxableAmount')}:</span>
-                        <span className="font-medium text-gray-900">₹{Math.round(finalPricing.subtotalBeforeGST).toFixed(2)}</span>
-                      </div>
-                    )}
-                    {finalPricing.tax > 0 && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-600">{t('sample.gstAmount')}:</span>
-                        <span className="font-medium text-gray-900">₹{Math.round(finalPricing.tax).toFixed(2)}</span>
-                      </div>
-                    )}
-                    <div className="flex justify-between text-sm font-semibold border-t border-gray-200 pt-2">
-                      <span className="text-gray-900">{t('invoice.subtotalIncGst')}:</span>
-                      <span className="text-gray-900">₹{finalPricing.subtotal.toFixed(2)}</span>
-                    </div>
-                    {finalPricing.deliveryCharges > 0 && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-600">{t('invoice.deliveryCharges')}:</span>
-                        <span className="font-medium text-gray-900">₹{Math.round(finalPricing.deliveryCharges).toFixed(2)}</span>
-                      </div>
-                    )}
-                    {finalPricing.platformFee && finalPricing.platformFee > 0 && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-600">{t('summary.platformFee')}:</span>
-                        <span className="font-medium text-gray-900">₹{Math.round(finalPricing.platformFee).toFixed(2)}</span>
-                      </div>
-                    )}
-                    <div className="flex justify-between text-lg font-bold border-t-2 border-gray-300 pt-2 mt-2">
-                      <span className="text-gray-900">{t('sample.totalAmount')}:</span>
-                      <span className="text-gray-900">₹{Math.round(finalPricing.totalAmount).toFixed(2)}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Footer Note */}
-              <div className="mt-8 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                <p className="text-xs text-blue-800">
-                  <strong>{t('sample.noteLabel')}:</strong> {t('sample.note')}
-                </p>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="mt-6 flex justify-end space-x-3">
-                <button
-                  onClick={() => setShowInvoice(false)}
-                  className="px-6 py-3 border-2 border-gray-300 rounded-xl text-gray-700 hover:bg-gray-50 font-semibold transition-all duration-200 shadow-sm hover:shadow-md"
-                >
-                  {t('close')}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {/* Sample invoice: the server preview shaped like an order, seller details from settings */}
+      {showInvoice && gstCharged && (
+        <InvoiceModal
+          sample
+          onClose={() => setShowInvoice(false)}
+          order={previewToOrder(pricingData, {
+            customerName: selectedAddress?.fullName || user?.name,
+            customerPhone: selectedAddress?.phoneNumber || user?.phone,
+            customerAddress: selectedAddress
+              ? `${selectedAddress.addressLine1}${selectedAddress.addressLine2 ? ', ' + selectedAddress.addressLine2 : ''}`
+              : '',
+            paymentMethod: formData.paymentMethod,
+            deliveryState: selectedAddress?.state,
+            gstInvoiceRequested: wantsGstInvoice,
+            buyerGstin: wantsGstInvoice ? normalizeGstin(buyerGstin) : ''
+          })}
+        />
       )}
 
       {/* Phone Verification Modal — required for Google-auth users at checkout */}

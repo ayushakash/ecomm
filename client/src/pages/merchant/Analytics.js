@@ -1,6 +1,7 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { orderAPI } from '../../services/api';
+import { formatIstDate, rupees } from '../../utils/finance';
 import { ChartBarIcon, CurrencyRupeeIcon, ShoppingCartIcon } from '@heroicons/react/24/outline';
 import {
   BarChart,
@@ -34,9 +35,13 @@ const statColors = {
   processingOrders: 'bg-orange-500',
 };
 
-function formatMonth({ year, month }) {
-  return `${year}-${String(month).padStart(2, '0')}`;
-}
+const STAGE_LABEL = { new: 'New', processing: 'Processing', delivered: 'Delivered', cancelled: 'Cancelled' };
+const STAGE_STYLE = {
+  new: 'bg-yellow-100 text-yellow-800 border border-yellow-200',
+  processing: 'bg-blue-100 text-blue-800 border border-blue-200',
+  delivered: 'bg-green-100 text-green-800 border border-green-200',
+  cancelled: 'bg-red-100 text-red-800 border border-red-200',
+};
 
 const MerchantAnalytics = () => {
   const { data, isLoading, error } = useQuery({
@@ -45,16 +50,13 @@ const MerchantAnalytics = () => {
     refetchInterval: 30000 // Auto-refresh every 30 seconds
   });
 
+  // Orders (not lines) by the stage of your items in them
   const statusPieData = [
-    { name: 'Pending', value: data?.summary?.pendingOrders || 0, color: '#fbbf24' },
-    { name: 'Processing', value: data?.summary?.processingOrders || 0, color: '#fb923c' },
-    { name: 'Delivered', value: data?.summary?.deliveredOrders || 0, color: '#a78bfa' },
-  ];
-
-  const monthlyLineData = (data?.monthlyRevenue || []).map(m => ({
-    month: formatMonth(m._id),
-    revenue: m.revenue,
-  })).reverse();
+    { name: 'New', value: data?.summary?.new || 0, color: '#fbbf24' },
+    { name: 'Processing', value: data?.summary?.processing || 0, color: '#fb923c' },
+    { name: 'Delivered', value: data?.summary?.delivered || 0, color: '#a78bfa' },
+    { name: 'Cancelled', value: data?.summary?.cancelled || 0, color: '#f87171' },
+  ].filter((d) => d.value > 0);
 
   const stats = [
     {
@@ -67,38 +69,41 @@ const MerchantAnalytics = () => {
     {
       key: 'deliveredOrders',
       name: 'Delivered Orders',
-      value: data?.summary?.deliveredOrders || 0,
+      value: data?.summary?.delivered || 0,
       icon: statIcons.deliveredOrders,
       color: statColors.deliveredOrders,
     },
     {
       key: 'pendingOrders',
-      name: 'Pending Orders',
-      value: data?.summary?.pendingOrders || 0,
+      name: 'New Orders',
+      value: data?.summary?.new || 0,
       icon: statIcons.pendingOrders,
       color: statColors.pendingOrders,
     },
     {
       key: 'processingOrders',
       name: 'Processing Orders',
-      value: data?.summary?.processingOrders || 0,
+      value: data?.summary?.processing || 0,
       icon: statIcons.processingOrders,
       color: statColors.processingOrders,
     },
     {
       key: 'totalRevenue',
-      name: 'Total Revenue',
-      value: `₹${data?.summary?.totalRevenue || 0}`,
+      name: 'Total Earnings',
+      value: rupees(data?.summary?.earnings),
       icon: statIcons.totalRevenue,
       color: statColors.totalRevenue,
     },
   ];
 
-  const monthlyRevenue = (data?.monthlyRevenue || []).map(m => ({
-    month: formatMonth(m._id),
-    revenue: m.revenue,
-    orders: m.count,
-  })).reverse();
+  // Last 6 India-time months by delivery date; earnings = what you keep after Chardeevari's share
+  const monthlyRevenue = (data?.monthly || []).map(m => ({
+    month: m.month,
+    revenue: m.earnings,
+    orders: m.orders,
+  }));
+  const monthlyLineData = monthlyRevenue;
+  const growthRate = data?.insights?.growthRate;
 
   if (isLoading) {
     return (
@@ -184,8 +189,8 @@ const MerchantAnalytics = () => {
                     }} 
                   />
                   <Legend />
-                  <Bar dataKey="revenue" fill="#10b981" name="Revenue (₹)" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="orders" fill="#3b82f6" name="Orders" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="revenue" fill="#10b981" name="Earnings (₹)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="orders" fill="#3b82f6" name="Delivered orders" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -268,7 +273,7 @@ const MerchantAnalytics = () => {
                   type="monotone" 
                   dataKey="revenue" 
                   stroke="#10b981" 
-                  name="Revenue (₹)" 
+                  name="Earnings (₹)" 
                   strokeWidth={4} 
                   dot={{ fill: '#10b981', strokeWidth: 2, r: 6 }}
                   activeDot={{ r: 8, stroke: '#10b981', strokeWidth: 2, fill: '#fff' }}
@@ -300,7 +305,7 @@ const MerchantAnalytics = () => {
                 {data?.insights?.bestMonth || 'N/A'}
               </p>
               <p className="text-white/70 text-sm">
-                ₹{(data?.insights?.bestMonthRevenue || 0).toLocaleString()} earned
+                {rupees(data?.insights?.bestMonthEarnings)} earned
               </p>
             </div>
             
@@ -312,10 +317,10 @@ const MerchantAnalytics = () => {
                 <h3 className="font-semibold text-white/90 ml-3">Avg Order Value</h3>
               </div>
               <p className="text-3xl font-bold text-white mb-2">
-                ₹{(data?.insights?.averageOrderValue || 0).toLocaleString()}
+                {rupees(data?.insights?.averageOrderValue)}
               </p>
               <p className="text-white/70 text-sm">
-                Per order earnings
+                Cash collected per delivered order
               </p>
             </div>
             
@@ -327,10 +332,10 @@ const MerchantAnalytics = () => {
                 <h3 className="font-semibold text-white/90 ml-3">Success Rate</h3>
               </div>
               <p className="text-3xl font-bold text-white mb-2">
-                {data?.insights?.successRate || 0}%
+                {data?.insights?.successRate == null ? '—' : `${data.insights.successRate}%`}
               </p>
               <p className="text-white/70 text-sm">
-                Orders delivered
+                Delivered ÷ (delivered + cancelled) orders
               </p>
             </div>
             
@@ -342,10 +347,11 @@ const MerchantAnalytics = () => {
                 <h3 className="font-semibold text-white/90 ml-3">Growth Rate</h3>
               </div>
               <p className="text-3xl font-bold text-white mb-2">
-                {data?.insights?.growthRate >= 0 ? '+' : ''}{data?.insights?.growthRate || 0}%
+                {growthRate == null ? '—' : `${growthRate > 0 ? '+' : ''}${growthRate}%`}
               </p>
               <p className="text-white/70 text-sm">
-                Month over month
+                {data?.insights?.thisMonth?.month} vs {data?.insights?.lastMonth?.month}:{' '}
+                {rupees(data?.insights?.thisMonth?.earnings)} vs {rupees(data?.insights?.lastMonth?.earnings)}
               </p>
             </div>
           </div>
@@ -395,24 +401,15 @@ const MerchantAnalytics = () => {
                       {order.customerName}
                     </td>
                     <td className="px-6 py-4 text-sm font-bold text-green-600">
-                      ₹{order.totalAmount?.toLocaleString()}
+                      {rupees(order.amount)}
                     </td>
                     <td className="px-6 py-4 text-sm">
-                      <span className={`px-3 py-2 text-xs font-bold rounded-full shadow-sm ${
-                        order.status === 'pending' ? 'bg-yellow-100 text-yellow-800 border border-yellow-200' :
-                        order.status === 'processing' ? 'bg-blue-100 text-blue-800 border border-blue-200' :
-                        order.status === 'delivered' ? 'bg-green-100 text-green-800 border border-green-200' :
-                        'bg-red-100 text-red-800 border border-red-200'
-                      }`}>
-                        {order.status?.toUpperCase()}
+                      <span className={`px-3 py-2 text-xs font-bold rounded-full shadow-sm ${STAGE_STYLE[order.stage]}`}>
+                        {STAGE_LABEL[order.stage]?.toUpperCase()}
                       </span>
                     </td>
                     <td className="px-6 py-4 text-sm text-gray-600 font-medium">
-                      {new Date(order.createdAt).toLocaleDateString('en-US', {
-                        month: 'short',
-                        day: 'numeric',
-                        year: 'numeric'
-                      })}
+                      {formatIstDate(order.createdAt)}
                     </td>
                   </tr>
                 )) || (

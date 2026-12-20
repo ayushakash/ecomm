@@ -1,106 +1,17 @@
 /**
- * GST pricing helpers. Port of client/src/utils/pricingUtils.js.
- * Final payable totals always come from the backend (orderAPI.calculateCartTotals);
- * these helpers are for display only.
+ * Price display helpers. Payable totals and line prices always come from the backend
+ * (orderAPI.calculateCartTotals); nothing here computes GST.
  */
-import type { CartItem, GstType, Product } from '../types/models';
-
-export interface DisplayPrice {
-  displayPrice: number;
-  gstAmount: number;
-  basePrice: number;
-  totalPrice: number;
-  breakdown: string;
-  showGstSeparately: boolean;
-}
+import type { Product } from '../types/models';
 
 /**
- * Price to show for a base price. `displayMode` follows the product's gstType:
- * 'inclusive' shows base+GST; 'exclusive' shows base and the GST separately;
- * 'no-gst' shows the base price with no GST line.
+ * ₹ with en-IN grouping. Whole rupees print without decimals, anything with paise prints both digits,
+ * so the amount shown is exactly the amount charged: 125000 → "₹1,25,000", 1023.7 → "₹1,023.70".
  */
-export const calculateDisplayPrice = (
-  basePrice: number,
-  gstRate = 18,
-  displayMode: GstType = 'exclusive',
-): DisplayPrice => {
-  if (displayMode === 'no-gst') {
-    return {
-      displayPrice: basePrice,
-      gstAmount: 0,
-      basePrice,
-      totalPrice: basePrice,
-      breakdown: formatPrice(basePrice),
-      showGstSeparately: false,
-    };
-  }
-  const gstAmount = Math.round(basePrice * (gstRate / 100));
-  const totalPrice = basePrice + gstAmount;
-  if (displayMode === 'inclusive') {
-    return {
-      displayPrice: totalPrice,
-      gstAmount,
-      basePrice,
-      totalPrice,
-      breakdown: `${formatPrice(totalPrice)} (incl. ${gstRate}% GST)`,
-      showGstSeparately: false,
-    };
-  }
-  return {
-    displayPrice: basePrice,
-    gstAmount,
-    basePrice,
-    totalPrice,
-    breakdown: `${formatPrice(basePrice)} + ${formatPrice(gstAmount)} GST`,
-    showGstSeparately: true,
-  };
-};
-
-export interface LocalCartTotals {
-  subtotal: number;
-  totalGst: number;
-  grandTotal: number;
-  itemBreakdowns: {
-    productId: string;
-    productName: string;
-    quantity: number;
-    basePrice: number;
-    gstRate: number;
-    itemBaseTotal: number;
-    itemGst: number;
-    itemTotal: number;
-  }[];
-}
-
-/** Client-side per-item GST estimate (web parity). Prefer server totals for anything payable. */
-export const calculateCartTotals = (cartItems: CartItem[]): LocalCartTotals => {
-  let subtotal = 0;
-  let totalGst = 0;
-  const itemBreakdowns = cartItems.map((item) => {
-    const basePrice = item.price || 0;
-    const gstRate = item.gstRate || 18;
-    const quantity = item.quantity || 1;
-    const itemBaseTotal = basePrice * quantity;
-    const itemGst = Math.round(itemBaseTotal * (gstRate / 100));
-    subtotal += itemBaseTotal;
-    totalGst += itemGst;
-    return {
-      productId: item._id,
-      productName: item.name,
-      quantity,
-      basePrice,
-      gstRate,
-      itemBaseTotal,
-      itemGst,
-      itemTotal: itemBaseTotal + itemGst,
-    };
-  });
-  return { subtotal, totalGst, grandTotal: subtotal + totalGst, itemBreakdowns };
-};
-
-/** ₹ with en-IN grouping, rounded to the rupee: 125000 → "₹1,25,000". */
 export const formatPrice = (price: number, includeCurrency = true): string => {
-  const formatted = Math.round(price || 0).toLocaleString('en-IN');
+  const paise = Math.round((price || 0) * 100);
+  const digits = paise % 100 === 0 ? 0 : 2;
+  const formatted = (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
   return includeCurrency ? `₹${formatted}` : formatted;
 };
 

@@ -18,7 +18,6 @@ const Settings = () => {
   });
 
   const [formData, setFormData] = useState({
-    taxRate: 0.18,
     deliveryConfig: {
       type: 'threshold',
       fixedCharge: 50,
@@ -34,8 +33,10 @@ const Settings = () => {
       fallbackStrategy: 'expand',
       enablePincodeGrouping: true
     },
-    priceDisplayMode: 'admin',
     gstMode: 'exclusive',
+    gstDisplayMode: 'exclusive',
+    deliveryFeeSplit: { merchantPercent: 100, platformPercent: 0 },
+    applyGSTOnPlatformFee: true,
     stockValidationMode: 'admin',
     autoReduceStockOnDelivery: true,
     minimumOrderValue: 100,
@@ -66,9 +67,15 @@ const Settings = () => {
   });
 
 
+  // Only the fields this page edits (commission / billing settings live on their own page)
   const handleSubmit = (e) => {
     e.preventDefault();
-    updateSettingsMutation.mutate(formData);
+    const fields = [
+      'deliveryConfig', 'gstMode', 'gstDisplayMode', 'deliveryFeeSplit', 'applyGSTOnPlatformFee',
+      'stockValidationMode', 'autoReduceStockOnDelivery', 'minimumOrderValue', 'platformFeeRate',
+      'bulkOrderPhone', 'callOrderPhone', 'serviceAreasNote', 'appLinkUrl'
+    ];
+    updateSettingsMutation.mutate(Object.fromEntries(fields.filter((f) => formData[f] !== undefined).map((f) => [f, formData[f]])));
   };
 
 
@@ -219,6 +226,38 @@ const Settings = () => {
                       className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                     />
                     <p className="text-xs text-gray-500 mt-1">Current: {(formData.platformFeeRate * 100).toFixed(2)}% platform fee</p>
+                    <label className="flex items-center mt-2">
+                      <input
+                        type="checkbox"
+                        name="applyGSTOnPlatformFee"
+                        checked={formData.applyGSTOnPlatformFee !== false}
+                        onChange={handleInputChange}
+                        className="form-checkbox h-4 w-4 text-blue-600 rounded border-gray-300"
+                      />
+                      <span className="ml-2 text-xs text-gray-700">Charge 18% GST on the platform fee (not in No-GST mode)</span>
+                    </label>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Delivery Fee Split — Partner share (%)
+                    </label>
+                    <input
+                      type="number"
+                      value={formData.deliveryFeeSplit?.merchantPercent ?? 100}
+                      onChange={(e) => {
+                        const merchantPercent = Math.min(100, Math.max(0, Math.round(Number(e.target.value) || 0)));
+                        setFormData(prev => ({ ...prev, deliveryFeeSplit: { merchantPercent, platformPercent: 100 - merchantPercent } }));
+                      }}
+                      min="0"
+                      max="100"
+                      step="1"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      The delivering partner collects the whole delivery charge in cash and keeps this share; the
+                      platform's {formData.deliveryFeeSplit?.platformPercent ?? 0}% is added to what the partner owes.
+                    </p>
                   </div>
                 </div>
               </div>
@@ -405,20 +444,19 @@ const Settings = () => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Price Display Mode
+                      GST Lines in Cart &amp; Checkout
                     </label>
                     <select
-                      name="priceDisplayMode"
-                      value={formData.priceDisplayMode}
+                      name="gstDisplayMode"
+                      value={formData.gstDisplayMode === 'no-display' ? 'no-display' : 'exclusive'}
                       onChange={handleInputChange}
                       className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                     >
-                      <option value="admin">Admin Set Prices</option>
-                      <option value="merchant">Merchant Prices</option>
-                      <option value="lowest">Lowest Available Price</option>
+                      <option value="exclusive">Show base amount and GST</option>
+                      <option value="no-display">Hide (show "GST included" note)</option>
                     </select>
                     <p className="text-xs text-gray-500 mt-1">
-                      Controls which price customers see on products
+                      Customers always pay the admin selling price. A customer who asks for a GST invoice still sees the GST lines.
                     </p>
                   </div>
 
@@ -443,7 +481,7 @@ const Settings = () => {
 
                 <div className="mt-4">
                   <label className="block text-sm font-medium text-gray-700 mb-2">
-                    GST Display Mode (How Customers See Prices)
+                    GST Mode (How GST Is Charged)
                   </label>
                   <div className="mb-3 p-3 bg-blue-50 border border-blue-200 rounded-md">
                     <p className="text-xs text-blue-800">
@@ -500,16 +538,16 @@ const Settings = () => {
                       />
                       <div className="ml-3">
                         <span className="text-sm font-medium text-gray-900">
-                          No GST (Price is final, dummy GST on invoice)
+                          No GST (Price is final, no GST charged)
                         </span>
                         <p className="text-xs text-gray-500 mt-1">
                           Example: Product price ₹100 → Customer pays ₹100
                         </p>
                         <p className="text-xs text-gray-500">
-                          Invoice shows: Base ₹95.24 + GST ₹4.76 = Total ₹100 (dummy, not remitted)
+                          Bill shows ₹100 as a Bill of Supply (no GST lines)
                         </p>
                         <p className="text-xs text-blue-600 mt-1">
-                          💡 Use when you don't want to charge real GST but need professional invoice
+                          💡 Use while the business is not charging GST
                         </p>
                       </div>
                     </label>
@@ -520,13 +558,13 @@ const Settings = () => {
                       <strong>Current Selection:</strong>
                       {formData.gstMode === 'inclusive' && ' Prices shown will include GST (customers see final price)'}
                       {formData.gstMode === 'exclusive' && ' GST will be added at checkout (prices appear lower during browsing)'}
-                      {formData.gstMode === 'no-gst' && ' Prices are final (no real GST added). Dummy GST shown on invoice for professional appearance.'}
+                      {formData.gstMode === 'no-gst' && ' Prices are final (no GST added). Bills are issued as a Bill of Supply.'}
                     </p>
                   </div>
 
                   <div className="mt-2 p-3 bg-yellow-50 border border-yellow-200 rounded-md">
                     <p className="text-xs text-yellow-800">
-                      <strong>Legal Note:</strong> Invoices will always show GST breakdown separately for compliance, regardless of this setting.
+                      <strong>Legal Note:</strong> Tax invoices with CGST/SGST lines are issued only when GST is charged and the seller GSTIN is set (Commission &amp; billing settings); otherwise bills are issued as a Bill of Supply.
                     </p>
                   </div>
                 </div>
@@ -570,7 +608,7 @@ const Settings = () => {
                   <div className="text-sm text-gray-600 mb-3">
                     <strong>Current Config:</strong><br/>
                     Type: {deliveryPreview.deliveryConfig.type}<br/>
-                    Tax Rate: {(deliveryPreview.taxRate * 100).toFixed(1)}%
+                    Order value = what the customer pays for the goods (GST included when charged).
                   </div>
                   
                   {deliveryPreview.preview.map((item, index) => (
@@ -582,7 +620,7 @@ const Settings = () => {
                       <div className="text-right">
                         <div className="font-medium">₹{item.total}</div>
                         <div className="text-xs text-gray-500">
-                          (₹{item.deliveryCharges} delivery + ₹{Math.round(item.tax)} tax)
+                          (₹{item.deliveryCharges} delivery)
                         </div>
                       </div>
                     </div>

@@ -6,7 +6,7 @@ const { verifyToken, requireMerchantOrAdmin, requireAdmin, optionalAuth } = requ
 const MerchantProduct = require('../models/MerchantProduct');
 const Category = require('../models/Category');
 const mongoose = require("mongoose");
-const { getPricingCalculator, withAreaVariantPrices, resolvePricingAreaId } = require('../utils/pricingUtils');
+const { getPricingCalculator, resolvePricingAreaId } = require('../utils/pricingUtils');
 const Area = require('../models/Area');
 const { isProductAvailable, availableProductIds } = require('../utils/productAvailability');
 
@@ -22,8 +22,44 @@ const bulkTierValidators = [
   body('bulkTiers.*.discountPercent').optional().isFloat({ min: 0, max: 90 }).withMessage('Bulk tier % off must be between 0 and 90').toFloat(),
   body('bulkTiers.*.variantPrices').optional().isArray().withMessage('Bulk tier size prices must be a list'),
   body('bulkTiers.*.variantPrices.*.label').isString().trim().notEmpty().withMessage('Bulk tier size price needs a size label'),
-  body('bulkTiers.*.variantPrices.*.price').isFloat({ min: 0 }).withMessage('Bulk tier size price must be 0 or more').toFloat(),
+  body('bulkTiers.*.variantPrices.*.price').isFloat({ gt: 0 }).withMessage('Bulk tier size price must be more than ₹0').toFloat(),
 ];
+
+/**
+ * Check a partner's cost/stock for a catalogue product. Products without sizes: price > 0.
+ * Products with sizes: stock/price live on the sizes only; each size entry must exist on the product,
+ * appear once, and have price > 0 and whole stock ≥ 0. Sizes left at price 0 and stock 0 are "not sold" and dropped.
+ * @returns {{ error: string|null, variantPricing: object[]|undefined }}
+ */
+function checkMerchantPricing(product, { price, stock, variantPricing }) {
+  const fail = (error) => ({ error, variantPricing: undefined });
+  const labels = new Set((product.variants || []).map((v) => v.label));
+  if (labels.size) {
+    if (Number(price) > 0 || Number(stock) > 0) return fail('This product has sizes: set price and stock per size');
+  } else if (price !== undefined && price !== null && !(Number(price) > 0)) {
+    return fail('Price must be more than ₹0');
+  }
+  if (variantPricing === undefined) return { error: null, variantPricing: undefined };
+  if (!Array.isArray(variantPricing)) return fail('Size prices must be a list');
+  if (variantPricing.length && !labels.size) return fail('This product has no sizes');
+  const seen = new Set();
+  const kept = [];
+  for (const vp of variantPricing) {
+    const label = String(vp?.label ?? '').trim();
+    if (!labels.has(label)) return fail(`"${label}" is not a size of this product`);
+    if (seen.has(label)) return fail(`Size "${label}" is listed twice`);
+    seen.add(label);
+    const sizePrice = Number(vp.price || 0);
+    const sizeStock = Number(vp.stock ?? 0);
+    if (!Number.isInteger(sizeStock) || sizeStock < 0) return fail(`Stock for ${label} must be a whole number of 0 or more`);
+    if (!(sizePrice > 0)) {
+      if (sizeStock === 0) continue; // size not sold by this partner
+      return fail(`Price for ${label} must be more than ₹0`);
+    }
+    kept.push({ ...(vp._id ? { _id: vp._id } : {}), label, price: sizePrice, stock: sizeStock });
+  }
+  return { error: null, variantPricing: kept };
+}
 
 // Area-wise prices: [{ areaId (existing Area), price?: ₹ ≥ 0, variantPrices?: [{ label, price ≥ 0 }], isAvailable? }]
 // (one entry per area and size labels checked by the model)
@@ -35,10 +71,10 @@ const areaPricingValidators = [
       if (!(await Area.exists({ _id: areaId }))) throw new Error('Unknown area');
       return true;
     }),
-  body('areaPricing.*.price').optional({ values: 'null' }).isFloat({ min: 0 }).withMessage('Area price must be 0 or more').toFloat(),
+  body('areaPricing.*.price').optional({ values: 'null' }).isFloat({ gt: 0 }).withMessage('Area price must be more than ₹0').toFloat(),
   body('areaPricing.*.variantPrices').optional().isArray().withMessage('Area size prices must be a list'),
   body('areaPricing.*.variantPrices.*.label').isString().trim().notEmpty().withMessage('Area size price needs a size label'),
-  body('areaPricing.*.variantPrices.*.price').isFloat({ min: 0 }).withMessage('Area size price must be 0 or more').toFloat(),
+  body('areaPricing.*.variantPrices.*.price').isFloat({ gt: 0 }).withMessage('Area size price must be more than ₹0').toFloat(),
   body('areaPricing.*.isAvailable').optional().isBoolean().withMessage('Area availability must be true or false').toBoolean(),
 ];
 
@@ -82,7 +118,7 @@ router.post(
         return res.status(400).json({ errors: errors.array() });
       }
 
-      const { category, name, description, images, specifications, tags, price, unit, gstRate, gstType, variants, bulkMode, bulkTiers, areaPricing } = req.body;
+      const { category, name, description, images, specifications, tags, price, mrp, unit, gstRate, gstType, hsnCode, variants, bulkMode, bulkTiers, areaPricing } = req.body;
 
       console.log('📥 Received images:', images);
       console.log('📥 Images type:', typeof images);
@@ -107,9 +143,11 @@ router.post(
           specifications: specifications || {},
           tags: tags || [],
           price: price || 0,
+          mrp: mrp || 0,
           unit: unit || "",
-          gstRate: gstRate !== undefined ? gstRate : 18,
+          gstRate: gstRate !== undefined && gstRate !== '' ? Number(gstRate) : 18,
           gstType: gstType || 'exclusive',
+          hsnCode: hsnCode || '',
           variants: variants || [],
           bulkMode: bulkMode || 'flat',
           bulkTiers: bulkTiers || [],
@@ -150,6 +188,11 @@ router.post(
             return res.status(400).json({ message: "Price and Stock are required" });
           }
         }
+        const checked = checkMerchantPricing(product, { price, stock: hasVariants ? undefined : stock, variantPricing });
+        if (checked.error) return res.status(400).json({ message: checked.error });
+        if (hasVariants && !checked.variantPricing.length) {
+          return res.status(400).json({ message: "Please set price and stock for each variant" });
+        }
 
         const merchant = await Merchant.findById(req.user._id);
         if (!merchant) {
@@ -163,7 +206,7 @@ router.post(
 
         if (merchantProduct) {
           if (hasVariants) {
-            merchantProduct.variantPricing = variantPricing;
+            merchantProduct.variantPricing = checked.variantPricing;
             merchantProduct.price = 0;
             merchantProduct.stock = 0;
           } else {
@@ -183,7 +226,7 @@ router.post(
           productId: product._id,
           price: hasVariants ? 0 : price,
           stock: hasVariants ? 0 : stock,
-          variantPricing: hasVariants ? variantPricing : [],
+          variantPricing: hasVariants ? checked.variantPricing : [],
         });
 
         await merchantProduct.save();
@@ -213,10 +256,12 @@ router.post(
 // @access  Public (with optional authentication)
 router.get('/', optionalAuth, async (req, res) => {
   try {
-    const { page = 1, limit = 12, category, search, minPrice, maxPrice, merchantIds, cityId, areaId: requestedAreaId } = req.query;
-    const skip = (page - 1) * limit;
-
+    const { page = 1, category, search, minPrice, maxPrice, merchantIds, cityId, areaId: requestedAreaId } = req.query;
     const role = req.user?.role || 'guest';
+    // Admin lists the whole catalogue (client-side search/paging); shoppers page through at most 100
+    const maxLimit = role === 'admin' ? 1000 : 100;
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 12, 1), maxLimit);
+    const skip = (Math.max(parseInt(page, 10) || 1, 1) - 1) * limit;
 
     if (role === 'merchant') {
   // Get merchant profile from user
@@ -319,10 +364,9 @@ router.get('/', optionalAuth, async (req, res) => {
           // Use centralized stock calculation
           product.totalStock = await pricingCalculator.getTotalStock(product._id);
 
-          // Use centralized price display logic
+          // Price, size prices and bulk tiers on the basis customers pay (area + GST mode)
           if (isShopper) {
-            product.price = await pricingCalculator.getDisplayPrice(product, cityId, areaId);
-            products[i] = withAreaVariantPrices(product, areaId);
+            products[i] = pricingCalculator.toDisplayProduct(product, { areaId, cityId });
           }
         }
       }
@@ -425,7 +469,6 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
     // Calculate total stock and display price
     const totalStock = await pricingCalculator.getTotalStock(product._id);
-    const displayPrice = await pricingCalculator.getDisplayPrice(product, null, areaId);
 
     const productObj = product.toObject();
 
@@ -436,24 +479,24 @@ router.get('/:id', optionalAuth, async (req, res) => {
         enabled: true
       });
 
-      // Sum stock per variant label across all merchants
+      // Sum stock per variant label across all merchants. Only partner stock counts:
+      // Product.variants[].stock is a catalogue field nobody can sell from.
       const variantStockMap = {};
       for (const mp of merchantProducts) {
         for (const vp of mp.variantPricing || []) {
-          variantStockMap[vp.label] = (variantStockMap[vp.label] || 0) + (vp.stock || 0);
+          variantStockMap[vp.label] = (variantStockMap[vp.label] || 0) + Math.max(0, vp.stock || 0);
         }
       }
 
       productObj.variants = productObj.variants.map(v => ({
         ...v,
-        stock: variantStockMap[v.label] ?? v.stock
+        stock: variantStockMap[v.label] || 0
       }));
     }
 
     const productWithStockAndPrice = {
-      ...withAreaVariantPrices(productObj, areaId),
-      totalStock,
-      price: displayPrice
+      ...pricingCalculator.toDisplayProduct(productObj, { areaId }),
+      totalStock
     };
 
     res.json(productWithStockAndPrice);
@@ -483,7 +526,6 @@ router.put('/:id', [
     }),
   body('price').optional().isFloat({ min: 0 }).withMessage('Price must be a positive number'),
   body('unit').optional().isIn(['kg', 'ton', 'bag', 'piece', 'cubic-meter', 'sq-ft']).withMessage('Invalid unit'),
-  body('stock').optional().isInt({ min: 0 }).withMessage('Stock must be a non-negative integer'),
   body('enabled').optional().isBoolean().withMessage('Enabled must be a boolean'),
   ...bulkTierValidators,
   ...areaPricingValidators
@@ -509,10 +551,11 @@ router.put('/:id', [
     // Admin bypasses merchant check
 
     // ----------------- Update allowed fields -----------------
+    // Stock is not a catalogue field: partners hold it (MerchantProduct)
     const allowedUpdates = [
-      'name', 'description', 'category', 'price', 'unit', 'stock',
-      'enabled', 'images', 'specifications', 'tags', 'minOrderQuantity', 'deliveryTime',
-      'gstRate', 'gstType', 'variants', 'bulkMode', 'bulkTiers', 'areaPricing'
+      'name', 'description', 'category', 'price', 'mrp', 'unit',
+      'enabled', 'images', 'specifications', 'tags',
+      'gstRate', 'gstType', 'hsnCode', 'variants', 'bulkMode', 'bulkTiers', 'areaPricing'
     ];
 
     allowedUpdates.forEach(field => {
@@ -579,18 +622,22 @@ body('stock')
     const merchant = await Merchant.findById(merchantId);
     if (!merchant) return res.status(400).json({ message: "Merchant profile not found" });
 
+    const product = await Product.findById(req.params.id).select('variants').lean();
+    if (!product) return res.status(404).json({ message: "Product not found" });
+    const checked = checkMerchantPricing(product, { price, stock, variantPricing });
+    if (checked.error) return res.status(400).json({ message: checked.error });
+
     let merchantProduct = await MerchantProduct.findOne({
       merchantId: merchant._id,
       productId: req.params.id
     });
     if (!merchantProduct && req.user.role === 'admin') {
-      if (!(await Product.exists({ _id: req.params.id }))) return res.status(404).json({ message: "Product not found" });
       merchantProduct = new MerchantProduct({ merchantId: merchant._id, productId: req.params.id });
     }
     if (!merchantProduct) return res.status(404).json({ message: "Merchant product not found" });
 
     // Update only fields provided
-    if (variantPricing !== undefined) merchantProduct.variantPricing = variantPricing;
+    if (checked.variantPricing !== undefined) merchantProduct.variantPricing = checked.variantPricing;
     if (stock !== undefined) merchantProduct.stock = stock;
     if (price !== undefined) merchantProduct.price = price;
     if (enabled !== undefined) merchantProduct.enabled = enabled;
@@ -603,6 +650,9 @@ body('stock')
     });
   } catch (error) {
     console.error('Update product error:', error);
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({ message: Object.values(error.errors).map((e) => e.message).join('; ') });
+    }
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -625,17 +675,14 @@ router.put('/:id/enable', [
       return res.status(400).json({ errors: errors.array() });
     }
 
+    // Catalogue products belong to the admin; partners switch their own listing via PUT /:id/stock {enabled}
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Not authorized to update this product' });
+    }
+
     const product = await Product.findById(req.params.id);
     if (!product) {
       return res.status(404).json({ message: 'Product not found' });
-    }
-
-    // Check if user has permission to update this product
-    if (req.user.role === 'merchant') {
-      const merchant = await Merchant.findById(req.user._id);
-      if (!merchant || product.merchantId.toString() !== merchant._id.toString()) {
-        return res.status(403).json({ message: 'Not authorized to update this product' });
-      }
     }
 
     product.enabled = req.body.enabled;
@@ -647,6 +694,9 @@ router.put('/:id/enable', [
     });
   } catch (error) {
     console.error('Toggle product enable error:', error);
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({ message: Object.values(error.errors).map((e) => e.message).join('; ') });
+    }
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -656,20 +706,18 @@ router.put('/:id/enable', [
 // @access  Private (Merchant or Admin)
 router.delete('/:id', [verifyToken, requireMerchantOrAdmin], async (req, res) => {
   try {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Not authorized to delete this product' });
+    }
+
     const product = await Product.findById(req.params.id);
     if (!product) {
       return res.status(404).json({ message: 'Product not found' });
     }
 
-    // Check if user has permission to delete this product
-    if (req.user.role === 'merchant') {
-      const merchant = await Merchant.findById(req.user._id);
-      if (!merchant || product.merchantId.toString() !== merchant._id.toString()) {
-        return res.status(403).json({ message: 'Not authorized to delete this product' });
-      }
-    }
-
     await Product.findByIdAndDelete(req.params.id);
+    // Partner listings of a deleted product can never be sold; orders keep their own item snapshot
+    await MerchantProduct.deleteMany({ productId: product._id });
 
     res.json({ message: 'Product deleted successfully' });
   } catch (error) {
@@ -723,6 +771,7 @@ router.get('/merchant/my', [verifyToken, requireMerchantOrAdmin], async (req, re
         tags: mp.productId.tags,
         unit: mp.productId.unit,
         variants: mp.productId.variants || [],       // master product variant definitions
+        sellingPrice: mp.productId.price, // admin selling price (products without sizes)
         price: mp.price,
         myStock: mp.stock,
         variantPricing: mp.variantPricing || [],     // merchant's per-variant pricing

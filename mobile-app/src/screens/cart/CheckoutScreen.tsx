@@ -18,11 +18,12 @@ import { colors, radii, SCREEN_PADDING, shadows, spacing } from '../../theme';
 import type { Address, CreateOrderInput } from '../../types/models';
 import { DELIVERY_WINDOW_LABEL, getDeliveryWindowMessage, isWithinDeliveryHours } from '../../utils/deliveryHours';
 import { lineTotal, lineUnitPrice } from '../../utils/bulkPricing';
+import { normalizeGstin, previewToOrder } from '../../utils/invoice';
 import { formatPrice } from '../../utils/pricing';
 import { toast } from '../../utils/toast';
+import { InvoiceModal } from '../orders/components/InvoiceModal';
 import { AddressDetails, AddressIcon, AddressPickerSheet } from './components/AddressCard';
 import { BillSummary } from './components/BillSummary';
-import { InvoicePreviewSheet } from './components/InvoicePreviewSheet';
 import { LinkPhoneSheet } from './components/LinkPhoneSheet';
 
 const COLLAPSED_ITEMS = 3;
@@ -34,12 +35,13 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
   const queryClient = useQueryClient();
   const { cart, cartCity, clearCart, isHydrated } = useCart();
   const { user, needsPhone } = useAuth();
-  const { addresses, merchantIds, areaId, fetchAddresses, setSelectedAddress: setContextAddress } = useLocation();
+  const { addresses, merchantIds, fetchAddresses, setSelectedAddress: setContextAddress } = useLocation();
 
   const [selectedAddress, setSelectedAddress] = useState<Address | null>(null);
   const [addressesLoading, setAddressesLoading] = useState(addresses.length === 0);
   const [deliveryInstructions, setDeliveryInstructions] = useState('');
   const [requireGSTBill, setRequireGSTBill] = useState(false);
+  const [buyerGstin, setBuyerGstin] = useState('');
   const [showAddressSheet, setShowAddressSheet] = useState(false);
   const [showPhoneSheet, setShowPhoneSheet] = useState(false);
   const [showInvoice, setShowInvoice] = useState(false);
@@ -87,6 +89,7 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
     data: totals,
     isFetching: pricingFetching,
     isPlaceholderData: pricingStale,
+    refetch: refetchTotals,
   } = useCartTotals({ addressId: selectedAddress?._id, customerArea: selectedAddress?.area });
   const { data: appOffer } = useAppOffer();
 
@@ -102,11 +105,25 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
       navigation.replace('OrderSuccess', { order: res.order });
     },
     onError: (error) => {
-      // The api interceptor toasts every status except 404/422; surface those here.
       const status = isAxiosError(error) ? error.response?.status : undefined;
+      // Server re-priced the cart since this screen loaded: show the new total before the customer confirms again.
+      if (status === 409 && isAxiosError(error) && error.response?.data?.code === 'PRICE_CHANGED') {
+        void refetchTotals();
+        toast.error(t('toast.priceChanged'));
+        return;
+      }
+      // The api interceptor toasts every status except 404/422; surface those here.
       if (status === 404 || status === 422) toast.error(t('toast.orderFailed'), getErrorMessage(error));
     },
   });
+
+  // Server-priced line for a cart item (same price the order will be charged); local estimate until it loads.
+  const serverLine = (item: (typeof cart)[number]) =>
+    totals?.items?.find((l) => l.productId === item._id && (l.variantLabel || null) === (item.variantLabel || null));
+
+  // A GST invoice only exists when the order carries GST (not in 'no-gst' pricing mode)
+  const gstInvoiceOffered = !!totals && totals.gstBreakdown?.mode !== 'no-gst';
+  const wantsGstInvoice = gstInvoiceOffered && requireGSTBill;
 
   const localSubtotal = cart.reduce((sum, item) => sum + lineTotal(item, cart), 0);
   const cityMismatch =
@@ -171,6 +188,13 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
       return;
     }
     if (!totals) return;
+    // GSTIN is optional (business buyers only); when typed it must be a valid 15-character GSTIN
+    const typedGstin = wantsGstInvoice ? buyerGstin.trim() : '';
+    const gstin = typedGstin ? normalizeGstin(typedGstin) : '';
+    if (typedGstin && !gstin) {
+      toast.error(t('toast.gstinInvalid'));
+      return;
+    }
 
     const orderData: CreateOrderInput = {
       customerName: selectedAddress.fullName,
@@ -181,23 +205,26 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
       deliveryInstructions,
       // Web keeps a deliveryLocation state but no UI ever sets it; the server uses the address.
       deliveryLocation: null,
+      // The server prices and routes by the delivery address's own area
       addressId: selectedAddress._id,
-      areaId: selectedAddress.areaId || areaId,
-      requireGSTBill,
+      gstInvoiceRequested: wantsGstInvoice,
+      buyerGstin: gstin,
       items: cart.map((item) => ({
         productId: item._id,
         productName: item.name,
-        unitPrice: lineUnitPrice(item, cart),
+        unitPrice: serverLine(item)?.unitPrice ?? lineUnitPrice(item, cart),
         quantity: item.quantity,
         unit: item.unit,
         sku: item.sku,
         variantLabel: item.variantLabel || null,
-        totalPrice: lineTotal(item, cart),
+        totalPrice: serverLine(item)?.totalPrice ?? lineTotal(item, cart),
       })),
       subtotal: totals.subtotal,
       tax: totals.tax,
       deliveryCharge: totals.deliveryCharges,
       totalAmount: totals.totalAmount,
+      // The total the customer saw; the server refuses (409 PRICE_CHANGED) if prices moved since
+      expectedTotalAmount: totals.totalAmount,
     };
 
     // Orders are accepted 24×7 but delivered 8 AM–7 PM.
@@ -382,11 +409,15 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
                     </Text>
                   )}
                   <Text variant="caption" color="textSecondary">
-                    {t('summary.itemLine', { quantity: item.quantity, price: formatPrice(lineUnitPrice(item, cart)), unit: item.unit })}
+                    {t('summary.itemLine', {
+                      quantity: item.quantity,
+                      price: formatPrice(serverLine(item)?.unitPrice ?? lineUnitPrice(item, cart)),
+                      unit: item.unit,
+                    })}
                   </Text>
                 </View>
                 <Text variant="title" color="primary">
-                  {formatPrice(lineTotal(item, cart))}
+                  {formatPrice(serverLine(item)?.totalPrice ?? lineTotal(item, cart))}
                 </Text>
               </View>
             ))}
@@ -408,33 +439,47 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
               updating={pricingFetching}
               fallbackSubtotal={localSubtotal}
               itemCount={cart.length}
-              requireGSTBill={requireGSTBill}
+              requireGSTBill={wantsGstInvoice}
               appOffer={appOffer}
             />
-            <View style={styles.gstRow}>
-              <Icon name="document-text-outline" size={20} color="textSecondary" />
-              <View style={styles.flex}>
-                <Text variant="label" weight="semibold">{t('bill.gstToggle')}</Text>
-                <Text variant="caption" color="textSecondary">
-                  {t('bill.gstToggleHint')}
-                </Text>
+            {gstInvoiceOffered && (
+              <View style={styles.gstRow}>
+                <Icon name="document-text-outline" size={20} color="textSecondary" />
+                <View style={styles.flex}>
+                  <Text variant="label" weight="semibold">{t('bill.gstToggle')}</Text>
+                  <Text variant="caption" color="textSecondary">
+                    {t('bill.gstToggleHint')}
+                  </Text>
+                </View>
+                <Switch
+                  value={requireGSTBill}
+                  onValueChange={setRequireGSTBill}
+                  trackColor={{ true: colors.secondary, false: colors.borderStrong }}
+                  thumbColor={colors.surface}
+                  accessibilityLabel={t('bill.gstToggle')}
+                />
               </View>
-              <Switch
-                value={requireGSTBill}
-                onValueChange={setRequireGSTBill}
-                trackColor={{ true: colors.secondary, false: colors.borderStrong }}
-                thumbColor={colors.surface}
-                accessibilityLabel={t('bill.gstToggle')}
-              />
-            </View>
-            {requireGSTBill && (
-              <Button
-                title={t('bill.previewInvoice')}
-                variant="outline"
-                size="sm"
-                leftIcon="document-text-outline"
-                onPress={() => setShowInvoice(true)}
-              />
+            )}
+            {wantsGstInvoice && (
+              <>
+                <Input
+                  label={t('bill.gstinLabel')}
+                  value={buyerGstin}
+                  onChangeText={(v) => setBuyerGstin(v.toUpperCase())}
+                  placeholder={t('bill.gstinPlaceholder')}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  maxLength={15}
+                />
+                <Button
+                  title={t('bill.previewInvoice')}
+                  variant="outline"
+                  size="sm"
+                  leftIcon="document-text-outline"
+                  disabled={!totals}
+                  onPress={() => setShowInvoice(true)}
+                />
+              </>
             )}
           </Card>
 
@@ -503,15 +548,24 @@ export default function CheckoutScreen({ navigation }: RootStackScreenProps<'Che
         onClose={() => setShowAddressSheet(false)}
       />
       <LinkPhoneSheet visible={showPhoneSheet} onClose={() => setShowPhoneSheet(false)} />
-      <InvoicePreviewSheet
-        visible={showInvoice}
-        onClose={() => setShowInvoice(false)}
-        cart={cart}
-        totals={totals}
-        address={selectedAddress}
-        fallbackName={user?.name}
-        fallbackPhone={user?.phone}
-      />
+      {showInvoice && (
+        <InvoiceModal
+          visible
+          sample
+          onClose={() => setShowInvoice(false)}
+          order={previewToOrder(totals, {
+            customerName: selectedAddress?.fullName || user?.name,
+            customerPhone: selectedAddress?.phoneNumber || user?.phone,
+            customerAddress: selectedAddress
+              ? `${selectedAddress.addressLine1}${selectedAddress.addressLine2 ? ', ' + selectedAddress.addressLine2 : ''}`
+              : '',
+            paymentMethod: 'cod',
+            gstInvoiceRequested: wantsGstInvoice,
+            buyerGstin,
+            deliveryState: selectedAddress?.state,
+          })}
+        />
+      )}
     </Screen>
   );
 }

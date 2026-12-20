@@ -5,6 +5,35 @@ import { productAPI } from "../../services/api";
 import ExcelImportExport from "../../components/products/ExcelImportExport";
 import { toast } from "react-hot-toast";
 
+/**
+ * Checks a partner's cost before saving: price must be above ₹0 (a size left at ₹0 with no stock is "not sold");
+ * a cost above the customer selling price needs explicit confirmation. Returns false to cancel the save.
+ */
+function confirmCosts({ sellingPrice, variants = [] }, { price, variantPricing }) {
+  const above = [];
+  if (variantPricing) {
+    for (const vp of variantPricing) {
+      const cost = Number(vp.price) || 0;
+      if (!(cost > 0)) {
+        if (Number(vp.stock) > 0) {
+          toast.error(`Enter your price for ${vp.label} (above ₹0)`);
+          return false;
+        }
+        continue;
+      }
+      const selling = variants.find((v) => v.label === vp.label)?.price;
+      if (selling > 0 && cost > selling) above.push(`${vp.label}: your ₹${cost} > selling ₹${selling}`);
+    }
+  } else if (price !== undefined) {
+    if (!(price > 0)) {
+      toast.error("Enter your price (above ₹0)");
+      return false;
+    }
+    if (sellingPrice > 0 && price > sellingPrice) above.push(`your ₹${price} > selling ₹${sellingPrice}`);
+  }
+  return !above.length || window.confirm(`Your price is above the customer price:\n${above.join("\n")}\n\nSave anyway?`);
+}
+
 // merchantId is set when an admin manages a merchant's stock (admin/merchants/:merchantId/products)
 const Products = ({ merchantId, merchantName }) => {
   const productsKey = ["merchant-products", merchantId ?? "me"];
@@ -128,6 +157,12 @@ const Products = ({ merchantId, merchantName }) => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    const selected = productList?.products?.find(p => p._id === form.productId);
+    const ok = confirmCosts(
+      { sellingPrice: selected?.price, variants: selected?.variants },
+      hasVariants ? { variantPricing: form.variantPricing } : { price: parseFloat(form.price) }
+    );
+    if (!ok) return;
     if (hasVariants) {
       createMerchantProduct.mutate({
         productId: form.productId,
@@ -154,6 +189,7 @@ const Products = ({ merchantId, merchantName }) => {
       if (!isNaN(newStock)) payload.stock = newStock;
       if (!isNaN(newPrice)) payload.price = newPrice;
     }
+    if (!confirmCosts({ sellingPrice: stockPopup.sellingPrice, variants: stockPopup.variants }, payload)) return;
 
     updateStockMutation.mutate({ id: stockPopup.productId, ...payload });
     setStockPopup({ open: false, productId: null, currentStock: 0, currentPrice: 0, currentEnabled: true, variants: [], variantPricing: [] });
@@ -171,6 +207,7 @@ const Products = ({ merchantId, merchantName }) => {
       currentStock: product.myStock,
       currentPrice: product.price,
       currentEnabled: product.enabled,
+      sellingPrice: product.sellingPrice,
       variants,
       variantPricing,
     });

@@ -1,405 +1,295 @@
 /**
- * Merchant Payout Calculation Utility
+ * Merchant payouts (COD settlement) for multi-merchant orders.
  *
- * Handles calculation of merchant payouts for multi-merchant orders
- * Splits delivery fees and platform fees proportionally
+ * The merchant who delivers collects everything the customer pays for its lines (goods, GST in exclusive mode,
+ * its share of the delivery charge — both the merchant's and the platform's part — and of the platform fee, less
+ * its share of a platform-funded promo) and owes the platform the platform's part of it:
+ *   codCollectionAmount = goods + goods GST (exclusive) + merchant & platform delivery share + platform fee share − promo share
+ *   amountOwePlatform   = platformCommission + platformGSTShare + platformDeliveryShare + platformFeeShare − promo share
+ *   netPayout           = codCollectionAmount − amountOwePlatform
+ * Commission models (AppSettings.commissionModel, locked per payout once computed):
+ *   markup — the platform keeps the markup (line value ex-GST − merchant cost) and the GST on it; the merchant
+ *            keeps its cost and the GST on its cost.
+ *   pilot  — the merchant sells at the admin price and keeps the markup and all goods GST; the platform takes the
+ *            category rule (₹/unit or % of line value ex-GST). A partner's first freeOrdersPerMerchant orders to be
+ *            delivered carry no commission (decided at delivery, counted from payouts already marked free).
+ * Cancelled lines contribute nothing. With every live line assigned, Σ codCollectionAmount == order totalAmount.
  */
+const { round2 } = require('./money');
+const { lineTax } = require('./pricingUtils');
 
-/**
- * Calculate merchant-specific payout breakdown using split GST
- * @param {Object} order - The order object with gstBreakdown
- * @param {String} merchantId - Merchant ID to calculate payout for
- * @returns {Object} Payout breakdown
- */
-async function calculateMerchantPayout(order, merchantId) {
-  console.log(`\n🔍 calculateMerchantPayout called for order ${order?.orderNumber}, merchant ${merchantId}`);
+/** Payout states that are part of a settlement and must never be recomputed or removed. */
+const LOCKED_SETTLEMENT = new Set(['settled', 'processing']);
 
-  if (!order || !order.items || order.items.length === 0) {
-    console.log('❌ No order or items');
-    return null;
+const idOf = (v) => (v ? String(v._id || v) : null);
+const sum = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
+
+/** Split total over weights (fractions of denominator), to paise; the last share takes the rounding remainder when complete. */
+function allocate(total, weights, denominator, complete) {
+  if (!total || !(denominator > 0)) return weights.map(() => 0);
+  const shares = weights.map(w => round2(total * w / denominator));
+  if (complete && shares.length) {
+    shares[shares.length - 1] = round2(total - sum(shares.slice(0, -1), s => s));
   }
+  return shares;
+}
 
-  // Extract GST breakdown from order
-  const gstBreakdown = order.gstBreakdown || {};
-  const deliverySplit = order.deliverySplit || {};
-  const gstMode = gstBreakdown.mode || 'no-gst';
-
-  console.log(`   Order has ${order.items.length} total items, GST mode: ${gstMode}`);
-
-  // Filter items for this merchant
-  const merchantItems = order.items.filter(item => {
-    if (!item.assignedMerchantId) return false;
-    const itemMerchantId = item.assignedMerchantId._id
-      ? item.assignedMerchantId._id.toString()
-      : item.assignedMerchantId.toString();
-    return itemMerchantId === merchantId.toString();
-  });
-
-  console.log(`   Found ${merchantItems.length} items for this merchant`);
-
-  if (merchantItems.length === 0) {
-    console.log('❌ No items for this merchant');
-    return null;
-  }
-
-  // Calculate merchant's base value (cost price)
-  let itemsBaseValue = 0;
-  let itemsCustomerValue = 0;
-
-  for (const item of merchantItems) {
-    // Merchant base cost
-    if (item.merchantTotalPrice) {
-      itemsBaseValue += item.merchantTotalPrice;
-    } else if (item.merchantUnitPrice) {
-      itemsBaseValue += item.merchantUnitPrice * item.quantity;
-    } else {
-      // Fetch from MerchantProduct
-      const MerchantProduct = require('../models/MerchantProduct');
-      const merchantProduct = await MerchantProduct.findOne({
-        merchantId: merchantId,
-        productId: item.productId
-      });
-      if (merchantProduct && merchantProduct.price) {
-        itemsBaseValue += merchantProduct.price * item.quantity;
-      } else {
-        // Fallback: 80% of customer price
-        itemsBaseValue += (item.totalPrice || 0) * 0.80;
-      }
-    }
-
-    // Customer pays (what they see)
-    itemsCustomerValue += item.totalPrice || 0;
-  }
-
-  // Calculate merchant's share percentage (for delivery/platform fee split)
-  const totalOrderCustomerValue = order.subtotal || 0;
-  const merchantSharePercent = totalOrderCustomerValue > 0
-    ? (itemsCustomerValue / totalOrderCustomerValue)
-    : 0;
-
-  // Derive GST directly from actual item prices (not from stored gstBreakdown estimate)
-  // This ensures the payout reflects the claiming merchant's real price, not the order-creation estimate
-  let merchantGSTShare = 0;
-  let platformGSTShare = 0;
-  let platformCommission = 0;
-
-  for (const item of merchantItems) {
-    const itemMerchantPrice = item.merchantUnitPrice || (item.merchantTotalPrice ? item.merchantTotalPrice / item.quantity : 0);
-    const itemCustomerPrice = item.unitPrice || 0;
-    const itemGSTRate = (item.gstRate || 0) / 100;
-    const qty = item.quantity || 1;
-
-    if (gstMode === 'exclusive') {
-      merchantGSTShare += itemMerchantPrice * itemGSTRate * qty;
-      const commission = (itemCustomerPrice - itemMerchantPrice) * qty;
-      platformCommission += commission;
-      platformGSTShare += commission * itemGSTRate;
-    } else if (gstMode === 'inclusive') {
-      const merchantBase = itemMerchantPrice / (1 + itemGSTRate);
-      merchantGSTShare += (itemMerchantPrice - merchantBase) * qty;
-      const commission = (itemCustomerPrice - itemMerchantPrice) * qty;
-      const commissionBase = commission / (1 + itemGSTRate);
-      platformCommission += commissionBase * qty / qty; // normalised below
-      platformGSTShare += (commission - commissionBase) * qty;
-      // recalculate commission as base (exclusive) amount
-      platformCommission = platformCommission - (commission - commissionBase) * qty / qty;
-    } else {
-      // no-gst
-      platformCommission += (itemCustomerPrice - itemMerchantPrice) * qty;
-    }
-  }
-
-  // Fix inclusive mode commission (above was getting confused, redo cleanly)
-  if (gstMode === 'inclusive') {
-    merchantGSTShare = 0; platformGSTShare = 0; platformCommission = 0;
-    for (const item of merchantItems) {
-      const mp = item.merchantUnitPrice || (item.merchantTotalPrice ? item.merchantTotalPrice / item.quantity : 0);
-      const cp = item.unitPrice || 0;
-      const rate = (item.gstRate || 0) / 100;
-      const qty = item.quantity || 1;
-      merchantGSTShare += (mp - mp / (1 + rate)) * qty;
-      const comm = (cp - mp) * qty;
-      platformGSTShare += comm - comm / (1 + rate);
-      platformCommission += comm / (1 + rate);
-    }
-  }
-
-  merchantGSTShare = Math.round(merchantGSTShare * 100) / 100;
-  platformGSTShare = Math.round(platformGSTShare * 100) / 100;
-  platformCommission = Math.round(platformCommission * 100) / 100;
-
-  console.log(`\n🔍 Merchant share calculation (from actual item prices):`);
-  console.log(`   Items Base Value: ₹${itemsBaseValue.toFixed(2)}`);
-  console.log(`   Items Customer Value: ₹${itemsCustomerValue.toFixed(2)}`);
-  console.log(`   Merchant Share Percent: ${(merchantSharePercent * 100).toFixed(2)}%`);
-
-  // Calculate merchant's share of delivery fee and platform fee (proportional)
-  const merchantDeliveryShare = deliverySplit.merchantShare
-    ? Math.round(deliverySplit.merchantShare * merchantSharePercent * 100) / 100
-    : Math.round((order.deliveryCharge || 0) * merchantSharePercent * 100) / 100;
-
-  const platformFeeShare = Math.round((order.platformFee || 0) * merchantSharePercent * 100) / 100;
-
-  // Calculate COD collection amount
-  // Merchant collects FULL amount from customer, including platform's GST
-  // Then owes platform back (commission + platform GST + platform fee)
-  let codCollectionAmount;
-  if (gstMode === 'exclusive') {
-    codCollectionAmount = itemsCustomerValue + merchantGSTShare + platformGSTShare + merchantDeliveryShare + platformFeeShare;
-  } else {
-    codCollectionAmount = itemsCustomerValue + merchantDeliveryShare + platformFeeShare;
-  }
-  // Platform-funded app-first-order discount: the customer pays this merchant's share less,
-  // so the merchant collects less COD and owes the platform the same amount less — netPayout is unchanged.
-  // Split by merchantSharePercent (like delivery/platform fee) so the order applies it once in total.
-  const platformPromoShare = Math.round((order.appFirstOrderDiscount || 0) * merchantSharePercent * 100) / 100;
-  codCollectionAmount = Math.round((codCollectionAmount - platformPromoShare) * 100) / 100;
-
-  // Platform's share of delivery
-  const platformDeliveryShare = deliverySplit.platformShare
-    ? Math.round(deliverySplit.platformShare * merchantSharePercent * 100) / 100
-    : 0;
-
-  // Amount merchant owes platform
-  const amountOwePlatform = Math.round((platformCommission + platformGSTShare + platformFeeShare + platformDeliveryShare - platformPromoShare) * 100) / 100;
-
-  // Net payout to merchant
-  const netPayout = Math.round((codCollectionAmount - amountOwePlatform) * 100) / 100;
-
-  console.log(`\n📊 Merchant Payout Breakdown:`);
-  console.log(`   Items Customer Value: ₹${itemsCustomerValue}`);
-  console.log(`   Merchant GST Share: ₹${merchantGSTShare} (goes to govt)`);
-  console.log(`   Delivery Share: ₹${merchantDeliveryShare}`);
-  console.log(`   Platform Fee Share: ₹${platformFeeShare}`);
-  if (platformPromoShare) console.log(`   App First-Order Discount (platform-funded): -₹${platformPromoShare}`);
-  console.log(`   COD to Collect: ₹${codCollectionAmount}`);
-  console.log(`   Platform Commission: ₹${platformCommission}`);
-  console.log(`   Platform GST Share: ₹${platformGSTShare}`);
-  console.log(`   Platform Delivery Share: ₹${platformDeliveryShare}`);
-  console.log(`   🚨 Amount Owe Platform: ₹${amountOwePlatform}`);
-  console.log(`   ✅ Net Merchant Payout: ₹${netPayout}`);
-
-  // Create itemized bill
-  const itemizedBill = {
-    items: merchantItems.map(item => ({
-      productName: item.productName,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice || 0,
-      totalPrice: item.totalPrice || 0,
-      sku: item.sku
-    })),
-    subtotal: itemsCustomerValue,
-    gst: merchantGSTShare,
-    deliveryCharge: merchantDeliveryShare,
-    platformFee: platformFeeShare,
-    discount: platformPromoShare,
-    totalAmount: codCollectionAmount
-  };
-
-  return {
-    merchantId,
-    merchantItems,
-    itemsCount: merchantItems.length,
-    itemsBaseValue: Math.round(itemsBaseValue * 100) / 100,
-    itemsCustomerValue: Math.round(itemsCustomerValue * 100) / 100,
-    merchantGSTShare,
-    deliveryShare: merchantDeliveryShare,
-    platformFeeShare,
-    platformPromoShare,
-    platformCommission: Math.round(platformCommission * 100) / 100,
-    platformGSTShare,
-    platformDeliveryShare,
-    codCollectionAmount,
-    amountOwePlatform,
-    netPayout,
-    merchantSharePercent: Math.round(merchantSharePercent * 100),
-    gstMode,
-    isDummyGST: gstBreakdown.isDummyGST || false,
-    itemizedBill
-  };
+/** Pilot rule for a category name (case-insensitive exact match, else a '*' catch-all), or null. */
+function commissionRuleFor(rules, categoryName) {
+  const name = String(categoryName || '').trim().toLowerCase();
+  const list = rules || [];
+  return list.find(r => String(r.category).trim().toLowerCase() === name)
+    || list.find(r => String(r.category).trim() === '*')
+    || null;
 }
 
 /**
- * Calculate platform total earnings from an order using split GST
- * @param {Object} order - The order object with gstBreakdown
- * @returns {Object} Platform earnings breakdown
+ * Payouts of the merchants with live (non-cancelled) assigned lines — pure, no DB.
+ * Frozen merchants (ctx.frozen) keep their stored payout; the order's delivery/fee/promo amounts left after their
+ * shares are split over the other merchants, so Σ codCollectionAmount still equals the order total.
+ * @param {Object} order - order doc or plain object (items, gstBreakdown.mode, deliveryCharge, deliverySplit,
+ *   platformFee, gstBreakdown.platformFeeGST, appFirstOrderDiscount)
+ * @param {Object} ctx
+ * @param {Object} ctx.settings - commissionModel, commissionRules, freeOrdersPerMerchant
+ * @param {Map<string,string>} [ctx.categoryByProduct] - productId → category name (pilot rules)
+ * @param {Map<string,number>} [ctx.freeUsed] - merchantId → that partner's OTHER orders already carrying a free payout
+ * @param {Map<string,Object>} [ctx.existing] - merchantId → stored payout (its commissionModel and freeOrder:true are kept)
+ * @param {Map<string,Object>} [ctx.frozen] - merchantId → stored payout that must not change
+ * @returns {Object[]} payouts of the non-frozen merchants, in first-assignment order
  */
-async function calculatePlatformEarnings(order) {
-  console.log(`\n💰 calculatePlatformEarnings for order ${order?.orderNumber}`);
+function computeOrderPayouts(order, ctx) {
+  const {
+    settings = {}, categoryByProduct = new Map(), freeUsed = new Map(), existing = new Map(), frozen = new Map()
+  } = ctx || {};
+  const gstMode = order.gstBreakdown?.mode || 'no-gst';
+  const live = (order.items || []).filter(i => i.itemStatus !== 'cancelled');
+  const value = (items) => round2(sum(items, i => Number(i.totalPrice) || 0));
 
-  if (!order || !order.items || order.items.length === 0) {
-    return {
-      totalCommission: 0,
-      platformGSTRevenue: 0,
-      deliveryRevenue: 0,
-      platformFeeRevenue: 0,
-      totalEarnings: 0,
-      breakdown: []
-    };
+  const groups = new Map();
+  for (const item of live) {
+    const m = idOf(item.assignedMerchantId);
+    if (!m) continue;
+    if (!groups.has(m)) groups.set(m, []);
+    groups.get(m).push(item);
   }
+  const frozenLive = [...groups.keys()].filter(m => frozen.has(m)).map(m => frozen.get(m));
+  const merchantIds = [...groups.keys()].filter(m => !frozen.has(m));
+  if (!merchantIds.length) return [];
 
-  const gstBreakdown = order.gstBreakdown || {};
-  const deliverySplit = order.deliverySplit || {};
+  const liveValue = value(live);
+  const openValue = round2(liveValue - sum([...groups.keys()].filter(m => frozen.has(m)), m => value(groups.get(m))));
+  const weights = merchantIds.map(m => value(groups.get(m)));
+  const complete = live.every(i => idOf(i.assignedMerchantId));
+  const left = (total, field) => round2(total - sum(frozenLive, p => Number(p[field]) || 0));
 
-  // Platform's revenue from GST
-  const platformGSTRevenue = gstBreakdown.platformGST || 0;
+  const split = order.deliverySplit || {};
+  const deliveryCharge = Number(order.deliveryCharge) || 0;
+  const hasSplit = (Number(split.merchantShare) || 0) + (Number(split.platformShare) || 0) > 0;
+  const merchantDelivery = hasSplit ? Number(split.merchantShare) || 0 : deliveryCharge;
+  const platformDelivery = hasSplit ? Number(split.platformShare) || 0 : 0;
 
-  // Platform's share of delivery fees
-  const deliveryRevenue = deliverySplit.platformShare || 0;
+  const shares = {
+    merchantDelivery: allocate(left(merchantDelivery, 'deliveryShare'), weights, openValue, complete),
+    platformDelivery: allocate(left(platformDelivery, 'platformDeliveryShare'), weights, openValue, complete),
+    fee: allocate(left(Number(order.platformFee) || 0, 'platformFeeShare'), weights, openValue, complete),
+    feeGST: allocate(left(Number(order.gstBreakdown?.platformFeeGST) || 0, 'platformFeeGSTShare'), weights, openValue, complete),
+    promo: allocate(left(Number(order.appFirstOrderDiscount) || 0, 'platformPromoShare'), weights, openValue, complete)
+  };
 
-  // Platform fee revenue (full amount goes to platform)
-  const platformFeeRevenue = order.platformFee || 0;
+  const freeOrders = Number(settings.freeOrdersPerMerchant) || 0;
 
-  // Platform-funded app-first-order discount (a promo cost, not a revenue line)
-  const promoCost = order.appFirstOrderDiscount || 0;
+  return merchantIds.map((merchantId, idx) => {
+    const items = groups.get(merchantId);
+    const prev = existing.get(merchantId);
+    const commissionModel = prev?.commissionModel || settings.commissionModel || 'markup';
+    const pilot = commissionModel === 'pilot';
+    // A free slot is taken only when the partner's part of the order is delivered, and then kept for good
+    const delivered = items.every(i => i.itemStatus === 'delivered');
+    const freeOrder = pilot && (prev?.freeOrder === true || (delivered && (freeUsed.get(merchantId) || 0) < freeOrders));
 
-  console.log(`   Order Total: ₹${order.totalAmount}`);
-  console.log(`   Platform GST: ₹${platformGSTRevenue}`);
-  console.log(`   Platform Delivery Share: ₹${deliveryRevenue}`);
-  console.log(`   Platform Fee: ₹${platformFeeRevenue}`);
-
-  // Calculate commission per merchant
-  const breakdown = [];
-  let totalCommission = 0;
-
-  // Group items by merchant
-  const merchantGroups = {};
-  order.items.forEach(item => {
-    const merchantId = item.assignedMerchantId?._id?.toString() || item.assignedMerchantId?.toString() || 'unassigned';
-    if (!merchantGroups[merchantId]) {
-      merchantGroups[merchantId] = [];
-    }
-    merchantGroups[merchantId].push(item);
-  });
-
-  for (const merchantId of Object.keys(merchantGroups)) {
-    if (merchantId === 'unassigned') continue;
-
-    const items = merchantGroups[merchantId];
     let customerValue = 0;
     let baseValue = 0;
+    let goodsGST = 0;
+    let merchantGST = 0;
+    let commission = 0;
 
     for (const item of items) {
-      customerValue += item.totalPrice || 0;
+      const qty = Number(item.quantity) || 0;
+      const rate = Number(item.gstRate) || 0;
+      const { base, gst } = lineTax(item, gstMode);
+      // Locked ex-GST cost; without one the merchant is treated as selling at the line value (no markup)
+      const cost = item.merchantUnitPrice != null
+        ? Math.min(base, round2(Number(item.merchantUnitPrice) * qty))
+        : base;
 
-      // Get merchant base cost
-      if (item.merchantTotalPrice) {
-        baseValue += item.merchantTotalPrice;
-      } else if (item.merchantUnitPrice) {
-        baseValue += item.merchantUnitPrice * item.quantity;
-      } else {
-        const MerchantProduct = require('../models/MerchantProduct');
-        const merchantProduct = await MerchantProduct.findOne({
-          merchantId: merchantId,
-          productId: item.productId
-        });
-        if (merchantProduct && merchantProduct.price) {
-          baseValue += merchantProduct.price * item.quantity;
-        } else {
-          baseValue += (item.totalPrice || 0) * 0.80;
+      customerValue += round2(Number(item.totalPrice) || 0);
+      baseValue += cost;
+      goodsGST += gst;
+
+      if (pilot) {
+        merchantGST += gst;
+        if (!freeOrder) {
+          const rule = commissionRuleFor(settings.commissionRules, categoryByProduct.get(idOf(item.productId)));
+          const amount = !rule ? 0 : rule.type === 'perUnit' ? rule.value * qty : base * rule.value / 100;
+          commission += Math.min(base, round2(amount));
         }
+      } else {
+        merchantGST += gstMode === 'no-gst' ? 0 : Math.min(gst, round2(cost * rate / 100));
+        commission += round2(base - cost);
       }
     }
 
-    // Commission is markup (customer price - merchant cost)
-    // In inclusive mode, need to subtract GST to get base commission
-    let commission;
-    const gstMode = gstBreakdown.mode || 'no-gst';
+    customerValue = round2(customerValue);
+    goodsGST = round2(goodsGST);
+    merchantGST = round2(merchantGST);
+    const platformGSTShare = round2(goodsGST - merchantGST);
+    const platformCommission = round2(commission);
 
-    if (gstMode === 'inclusive') {
-      // Calculate merchant's share percentage for this merchant
-      const merchantShare = (order.subtotal > 0) ? (customerValue / order.subtotal) : 0;
-      const merchantGST = Math.round((gstBreakdown.merchantGST || 0) * merchantShare * 100) / 100;
-      const platformGST = Math.round((gstBreakdown.platformGST || 0) * merchantShare * 100) / 100;
-      const totalBase = customerValue - merchantGST - platformGST;
-      commission = totalBase - baseValue;
-    } else {
-      commission = customerValue - baseValue;
-    }
-    totalCommission += commission;
+    const deliveryShare = shares.merchantDelivery[idx];
+    const platformDeliveryShare = shares.platformDelivery[idx];
+    const platformFeeShare = shares.fee[idx];
+    const platformPromoShare = shares.promo[idx];
 
-    console.log(`   Merchant ${items[0]?.assignedMerchantName}:`);
-    console.log(`     Customer Value: ₹${customerValue}`);
-    console.log(`     Base Value: ₹${baseValue}`);
-    console.log(`     Commission: ₹${commission}`);
+    const codCollectionAmount = round2(
+      customerValue + (gstMode === 'exclusive' ? goodsGST : 0)
+      + deliveryShare + platformDeliveryShare + platformFeeShare - platformPromoShare
+    );
+    const amountOwePlatform = round2(
+      platformCommission + platformGSTShare + platformDeliveryShare + platformFeeShare - platformPromoShare
+    );
 
-    breakdown.push({
+    return {
       merchantId,
-      merchantName: items[0]?.assignedMerchantName || 'Unknown',
+      merchantName: items[0].assignedMerchantName || prev?.merchantName || '',
       itemsCount: items.length,
-      customerValue,
-      baseValue,
-      commission
-    });
+      itemsBaseValue: round2(baseValue),
+      itemsCustomerValue: customerValue,
+      merchantGSTShare: merchantGST,
+      platformGSTShare,
+      deliveryShare,
+      platformDeliveryShare,
+      platformFeeShare,
+      platformFeeGSTShare: shares.feeGST[idx],
+      platformPromoShare,
+      platformCommission,
+      gstMode,
+      isDummyGST: gstMode === 'no-gst',
+      codCollectionAmount,
+      amountOwePlatform,
+      netPayout: round2(codCollectionAmount - amountOwePlatform),
+      merchantSharePercent: liveValue > 0 ? Math.round(weights[idx] / liveValue * 100) : 0,
+      commissionModel,
+      freeOrder
+    };
+  });
+}
+
+/** DB lookups for computeOrderPayouts: product categories and each pilot partner's free orders used elsewhere. */
+async function loadPayoutContext(order, settings, frozenIds = new Set()) {
+  const AppSettings = require('../models/AppSettings');
+  const resolved = settings || await AppSettings.getSettings();
+  const existing = new Map((order.merchantPayouts || []).map(p => [idOf(p.merchantId), p]));
+  const live = (order.items || []).filter(i => i.itemStatus !== 'cancelled' && i.assignedMerchantId);
+  const merchantIds = [...new Set(live.map(i => idOf(i.assignedMerchantId)))].filter(m => !frozenIds.has(m));
+  const pilotMerchants = merchantIds.filter(m => (existing.get(m)?.commissionModel || resolved.commissionModel) === 'pilot');
+
+  const categoryByProduct = new Map();
+  const freeUsed = new Map();
+  if (pilotMerchants.length) {
+    const Product = require('../models/Product');
+    const Order = require('../models/Order');
+    const products = await Product.find({ _id: { $in: [...new Set(live.map(i => idOf(i.productId)))] } })
+      .select('category').populate('category', 'name').lean();
+    for (const p of products) categoryByProduct.set(String(p._id), p.category?.name || '');
+
+    // Only partners whose part is delivered and not already free need the count
+    const deciding = pilotMerchants.filter(m => existing.get(m)?.freeOrder !== true
+      && live.filter(i => idOf(i.assignedMerchantId) === m).every(i => i.itemStatus === 'delivered'));
+    await Promise.all(deciding.map(async (m) => {
+      const count = await Order.countDocuments({
+        _id: { $ne: order._id },
+        merchantPayouts: { $elemMatch: { merchantId: m, freeOrder: true } }
+      });
+      freeUsed.set(m, count);
+    }));
   }
-
-  const totalEarnings = totalCommission + platformGSTRevenue + deliveryRevenue + platformFeeRevenue - promoCost;
-
-  console.log(`\n💰 Platform Total Earnings: ₹${totalEarnings}`);
-  console.log(`   Commission: ₹${totalCommission}`);
-  console.log(`   Platform GST: ₹${platformGSTRevenue}`);
-  console.log(`   Delivery Share: ₹${deliveryRevenue}`);
-  console.log(`   Platform Fee: ₹${platformFeeRevenue}`);
-  if (promoCost) console.log(`   App First-Order Discount: -₹${promoCost}`);
-
-  return {
-    orderId: order._id,
-    orderNumber: order.orderNumber,
-    orderDate: order.createdAt,
-    totalCommission,
-    platformGSTRevenue,
-    deliveryRevenue,
-    platformFeeRevenue,
-    promoCost,
-    totalEarnings,
-    gstMode: gstBreakdown.mode || 'no-gst',
-    breakdown
-  };
+  return { settings: resolved, categoryByProduct, freeUsed, existing };
 }
 
 /**
- * Calculate total platform earnings for multiple orders
- * @param {Array} orders - Array of order objects
- * @returns {Object} Aggregated platform earnings
+ * (Re)compute order.merchantPayouts in place — call after assign, claim, cancel (item or order) and deliver;
+ * then save the order.
+ *  - one entry per merchant with live assigned lines; entries of merchants with none left are removed
+ *  - settlementStatus/settlementId/settlementDate/settlementNotes are kept
+ *  - entries settled or in settlement ('settled'/'processing') and those of opts.keep stay exactly as stored; the
+ *    others share what is left of the order's delivery charge, platform fee and promo
+ *  - pilot: freeOrder is decided when the partner's lines are all delivered (free while it has used fewer than
+ *    freeOrdersPerMerchant free orders elsewhere) and never revoked
+ *  - order.gstBreakdown.merchantGST/platformGST are refreshed from the payouts (+ estimate for unassigned lines)
+ * @param {Object} order - Order document (or plain object)
+ * @param {{ settings?: Object, keep?: Iterable<any> }} [opts] - AppSettings (loaded when omitted); merchant ids to keep
+ * @returns {Promise<Object>} the same order
  */
-async function calculateTotalPlatformEarnings(orders) {
-  if (!orders || orders.length === 0) {
+async function syncMerchantPayouts(order, { settings, keep = [] } = {}) {
+  const plain = (p) => (p && typeof p.toObject === 'function' ? p.toObject() : p);
+  const keepIds = new Set([...keep].map(idOf));
+  const kept = (order.merchantPayouts || [])
+    .filter(p => LOCKED_SETTLEMENT.has(p.settlementStatus) || keepIds.has(idOf(p.merchantId)))
+    .map(plain);
+  const frozen = new Map(kept.map(p => [idOf(p.merchantId), p]));
+
+  const ctx = await loadPayoutContext(order, settings, new Set(frozen.keys()));
+  const computed = computeOrderPayouts(order, { ...ctx, frozen });
+  const now = new Date();
+
+  const fresh = computed.map((p) => {
+    const prev = ctx.existing.get(p.merchantId);
     return {
-      totalOrders: 0,
-      totalCommission: 0,
-      totalDeliveryRevenue: 0,
-      totalPlatformFeeRevenue: 0,
-      totalPromoCost: 0,
-      totalEarnings: 0,
-      orders: []
+      ...p,
+      calculatedAt: now,
+      settlementStatus: prev?.settlementStatus || 'pending',
+      settlementDate: prev?.settlementDate,
+      settlementNotes: prev?.settlementNotes,
+      settlementId: prev?.settlementId
     };
+  });
+  order.merchantPayouts = [...kept, ...fresh];
+
+  // Order-level GST split: payouts for assigned lines, merchant-cost estimate for unassigned ones
+  const mode = order.gstBreakdown?.mode || 'no-gst';
+  if (order.gstBreakdown && mode !== 'no-gst') {
+    const pilot = (order.pricingSnapshot?.commissionModel || ctx.settings.commissionModel) === 'pilot';
+    let merchantGST = sum(order.merchantPayouts, p => Number(p.merchantGSTShare) || 0);
+    let platformGST = sum(order.merchantPayouts, p => Number(p.platformGSTShare) || 0);
+    for (const item of (order.items || []).filter(i => i.itemStatus !== 'cancelled' && !i.assignedMerchantId)) {
+      const { gst } = lineTax(item, mode);
+      const rate = Number(item.gstRate) || 0;
+      const mGst = pilot || item.merchantUnitPrice == null
+        ? gst
+        : Math.min(gst, round2(round2(Number(item.merchantUnitPrice) * item.quantity) * rate / 100));
+      merchantGST += mGst;
+      platformGST += gst - mGst;
+    }
+    order.gstBreakdown.merchantGST = round2(merchantGST);
+    order.gstBreakdown.platformGST = round2(platformGST);
   }
+  return order;
+}
 
-  // Use Promise.all to calculate earnings for all orders in parallel
-  const orderEarnings = await Promise.all(
-    orders.map(order => calculatePlatformEarnings(order))
-  );
-
-  const totalCommission = orderEarnings.reduce((sum, e) => sum + e.totalCommission, 0);
-  const totalPlatformGSTRevenue = orderEarnings.reduce((sum, e) => sum + (e.platformGSTRevenue || 0), 0);
-  const totalDeliveryRevenue = orderEarnings.reduce((sum, e) => sum + e.deliveryRevenue, 0);
-  const totalPlatformFeeRevenue = orderEarnings.reduce((sum, e) => sum + e.platformFeeRevenue, 0);
-  const totalPromoCost = orderEarnings.reduce((sum, e) => sum + (e.promoCost || 0), 0);
-
-  return {
-    totalOrders: orders.length,
-    totalCommission,
-    totalPlatformGSTRevenue,
-    totalDeliveryRevenue,
-    totalPlatformFeeRevenue,
-    totalPromoCost,
-    totalEarnings: totalCommission + totalPlatformGSTRevenue + totalDeliveryRevenue + totalPlatformFeeRevenue - totalPromoCost,
-    orders: orderEarnings
-  };
+/**
+ * One merchant's payout for the order as it stands (estimates, previews). Null when it has no live lines.
+ * @param {Object} order
+ * @param {any} merchantId
+ * @param {{ settings?: Object }} [opts]
+ */
+async function calculateMerchantPayout(order, merchantId, { settings } = {}) {
+  const ctx = await loadPayoutContext(order, settings);
+  return computeOrderPayouts(order, ctx).find(p => p.merchantId === idOf(merchantId)) || null;
 }
 
 module.exports = {
+  computeOrderPayouts,
+  syncMerchantPayouts,
   calculateMerchantPayout,
-  calculatePlatformEarnings,
-  calculateTotalPlatformEarnings
+  commissionRuleFor
 };

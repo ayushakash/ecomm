@@ -93,8 +93,11 @@ export const LocationProvider = ({ children }) => {
     return () => { cancelled = true; };
   }, [sourceAreaId, sourceLat, sourceLng, sourcePincode]);
 
+  // A manual area is for browsing without a delivery address: picking one drops the selected address
+  // (checkout asks for one again), so the shown prices never differ from what checkout charges.
   const setManualArea = (area) => {
     if (area?._id) {
+      if (selectedAddress) clearSelectedAddress();
       const { _id, name, zone } = area;
       localStorage.setItem(MANUAL_AREA_KEY, JSON.stringify({ _id, name, zone }));
       setManualAreaState({ _id, name, zone });
@@ -104,7 +107,8 @@ export const LocationProvider = ({ children }) => {
     }
   };
 
-  const rawArea = manualArea || resolvedArea;
+  // The selected delivery address decides the area (as at checkout); the manual pick only applies without one
+  const rawArea = selectedAddress ? resolvedArea : (manualArea || resolvedArea);
   // Fill name/zone from the area list (an address only stores areaId)
   const area = rawArea ? (areas.find(a => a._id === rawArea._id) || rawArea) : null;
   const areaId = area?._id || null;
