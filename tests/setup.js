@@ -1,3 +1,16 @@
+// Tests must never reach real WhatsApp/SMS/email/n8n (the repo .env has live credentials).
+Object.assign(process.env, {
+  N8N_ENABLED: 'false',
+  N8N_WEBHOOK_URL: '',
+  MSG91_AUTH_KEY: '',
+  MSG91_OTP_ENABLED: 'false',
+  ADMIN_WHATSAPP_NUMBER: '',
+  SMTP_HOST: '',
+  SMTP_USER: '',
+  SMTP_PASS: '',
+  ADMIN_EMAIL_ALERTS_ENABLED: 'false'
+});
+
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const mongoose = require('mongoose');
 

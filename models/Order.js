@@ -341,7 +341,6 @@ const orderSchema = new mongoose.Schema({
       default: 'pending'
     },
     settlementDate: Date,
-    settlementNotes: String
   }],
   notes: {
     type: String,

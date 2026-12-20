@@ -228,6 +228,37 @@ const AppSettingsSchema = new mongoose.Schema({
     default: true
   },
 
+  // Seller details printed on customer bills / tax invoices (blank = no GSTIN, bill of supply)
+  invoiceInfo: {
+    legalName: { type: String, default: 'Chardeevari', trim: true },
+    address: { type: String, default: '', trim: true },
+    gstin: { type: String, default: '', trim: true, uppercase: true },
+    stateCode: { type: String, default: '20', trim: true },   // Jharkhand
+    stateName: { type: String, default: 'Jharkhand', trim: true },
+    phone: { type: String, default: '', trim: true }
+  },
+
+  // What the platform charges a partner per order.
+  // 'markup' = selling price - merchant cost (legacy); 'pilot' = commissionRules below.
+  commissionModel: {
+    type: String,
+    enum: ['markup', 'pilot'],
+    default: 'markup'
+  },
+  // Pilot rules, matched by product category name (case-insensitive).
+  // perUnit: rupees per unit sold (e.g. 5 per bag); percent: % of the line's customer value excl. GST.
+  commissionRules: [{
+    category: { type: String, required: true, trim: true },
+    type: { type: String, enum: ['perUnit', 'percent'], required: true },
+    value: { type: Number, required: true, min: 0 }
+  }],
+  // First N completed (delivered) orders of every partner carry no commission.
+  freeOrdersPerMerchant: {
+    type: Number,
+    default: 20,
+    min: 0
+  },
+
   // Updated timestamp
   updatedAt: {
     type: Date,
