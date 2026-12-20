@@ -131,8 +131,8 @@ const Home = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <SEO
-        title="Building Material Shop Ranchi – 60 Min Delivery"
-        description="Order cement, sariya, balu, eent and gitti in Ranchi at today's rate. About 60-min delivery in Kadru, Harmu, Ashok Nagar, Doranda. Cash on delivery."
+        title="Cement & Sariya Shop in Ranchi – 60 Min Delivery"
+        description="Order cement, sariya, balu, eent and gitti in Ranchi at today's rate. About 60-min delivery in Kadru, Harmu, Ashok Nagar, Doranda. Free delivery on ₹1,000+. Cash on delivery."
         keywords="building material shop Ranchi, building material Ranchi, construction material supplier Ranchi, building material Kadru, building material Harmu, building material Doranda, building material Ashok Nagar"
       />
       {/* Hero Banner */}

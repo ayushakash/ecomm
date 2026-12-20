@@ -10,8 +10,9 @@
 // guide, FAQ — also emitted as FAQPage schema) comes from the `landing` i18n
 // namespace under pages.<key>.
 //
-// seoTitle: base title; SEO.js appends " | Chardeevari" — keep it ≤ 47 chars so
-// the full <title> stays ≤ 60.
+// seoTitle: base title, or (from) => title with the live lowest rate ("₹330/bag",
+// undefined before products load); SEO.js appends " | Chardeevari" — keep it
+// ≤ 47 chars so the full <title> stays ≤ 60. A price in the title lifts CTR.
 // seoDescription(from, rows) receives the live lowest rate of the page's price
 // rows ("₹330/bag") and the rows themselves once products load (they do at
 // prerender), or undefined / [] before that.
@@ -27,7 +28,10 @@
 import { formatINR, cheapestRow, rowPrice } from '../../utils/rates';
 
 const AREA = 'Kadru, Harmu, Ashok Nagar, Doranda';
-const DELIVERY = `60-min delivery in ${AREA}. Cash on delivery.`;
+const DELIVERY = `60-min delivery in ${AREA}. Free delivery on ₹1,000+. Cash on delivery.`;
+
+/** Title with the live rate when known, else the plain fallback. */
+const priced = (withPrice, fallback) => (from) => (from ? withPrice(from) : fallback);
 
 /** "8mm ₹330, 10mm ₹480" from rate rows (sizes in catalogue order). */
 const sizePrices = (rows) => rows.map((r) => `${r.size} ${formatINR(r.price)}`).join(', ');
@@ -47,7 +51,7 @@ export const LANDING_CONFIGS = {
     category: 'Cement',
     breadcrumb: 'Cement Rate in Ranchi',
     guideSlug: 'cement-calculation-1000-sqft-ranchi',
-    seoTitle: 'Cement Rate in Ranchi Today – Concreto, Dalmia',
+    seoTitle: priced((f) => `Cement Rate Ranchi Today ${f} – UltraTech`, 'Cement Rate in Ranchi Today – Concreto, Dalmia'),
     seoDescription: (from) =>
       `Cement price in Ranchi today${from ? ` from ${from}` : ''}: UltraTech, Concreto, Dalmia, Duraguard. ${DELIVERY}`,
     keywords:
@@ -60,7 +64,7 @@ export const LANDING_CONFIGS = {
     category: 'Steel',
     breadcrumb: 'Sariya Rate in Ranchi',
     guideSlug: 'best-tmt-bars-ranchi-2026',
-    seoTitle: 'Sariya Rate in Ranchi Today – Rungta TMT Price',
+    seoTitle: priced((f) => `Sariya Rate Ranchi Today ${f} – Rungta`, 'Sariya Rate in Ranchi Today – Rungta TMT Price'),
     // The meta "from" price is a bar price, not a stirrup ring's.
     priceRows: (rows) => rows.filter((r) => !/stirrup/i.test(r.name)),
     seoDescription: (from) =>
@@ -77,7 +81,7 @@ export const LANDING_CONFIGS = {
     guideSlug: 'msand-vs-river-sand-jharkhand',
     seoTitle: 'Balu Rate in Ranchi Today – River Sand Price',
     seoDescription: (from) =>
-      `Balu (river sand) rate in Ranchi today${from ? `: ${from}` : ''}. Sand supplier near Kadru, Harmu, Ashok Nagar, Doranda; 60-min delivery, cash on delivery.`,
+      `Balu (river sand) rate in Ranchi today${from ? `: ${from}` : ''}. Sand supplier near ${AREA}; 60-min delivery, free delivery on ₹1,000+, cash on delivery.`,
     keywords:
       'balu rate in Ranchi, balu price Ranchi, sand price in Ranchi, river sand price Ranchi, sand supplier Ranchi, balu tempo rate',
   },
@@ -87,7 +91,7 @@ export const LANDING_CONFIGS = {
     slug: 'bricks-supplier-ranchi',
     category: 'Bricks',
     breadcrumb: 'Fly Ash Bricks Price in Ranchi',
-    seoTitle: 'Fly Ash Bricks Price in Ranchi – Bricks Rate',
+    seoTitle: priced((f) => `Fly Ash Bricks Price in Ranchi: ${f}`, 'Fly Ash Bricks Price in Ranchi – Bricks Rate'),
     seoDescription: (from) =>
       `Fly ash bricks rate in Ranchi today${from ? `: ${from}` : ''}. Grey cement bricks (cement wali eent). ${DELIVERY}`,
     keywords:
@@ -130,7 +134,7 @@ export const BRAND_CONFIGS = {
     parent: 'cement',
     breadcrumb: 'Concreto Cement Price',
     guideSlug: 'cement-calculation-1000-sqft-ranchi',
-    seoTitle: 'Concreto Cement Price in Ranchi Today',
+    seoTitle: priced((f) => `Concreto Cement Price Ranchi Today: ${f}`, 'Concreto Cement Price in Ranchi Today'),
     seoDescription: (from) =>
       `Concreto cement price in Ranchi today${from ? `: ${from} (50 kg)` : ''}. Genuine Nuvoco Concreto bags. ${DELIVERY}`,
     keywords:
@@ -145,7 +149,7 @@ export const BRAND_CONFIGS = {
     parent: 'cement',
     breadcrumb: 'UltraTech Cement Price',
     guideSlug: 'cement-calculation-1000-sqft-ranchi',
-    seoTitle: 'UltraTech Cement Price in Ranchi Today',
+    seoTitle: priced((f) => `UltraTech Cement Price Ranchi Today: ${f}`, 'UltraTech Cement Price in Ranchi Today'),
     seoDescription: (from) =>
       `UltraTech cement price in Ranchi today${from ? `: ${from} (50 kg)` : ''}. ${DELIVERY}`,
     keywords:
@@ -160,7 +164,7 @@ export const BRAND_CONFIGS = {
     parent: 'steel',
     breadcrumb: 'Rungta Sariya Price',
     guideSlug: 'best-tmt-bars-ranchi-2026',
-    seoTitle: 'Rungta TMT Sariya Price in Ranchi Today',
+    seoTitle: priced((f) => `Rungta TMT Sariya Price Ranchi: ${f}`, 'Rungta TMT Sariya Price in Ranchi Today'),
     seoDescription: (from, rows = []) =>
       rows.length
         ? `Rungta TMT sariya price in Ranchi today, per piece: ${sizePrices(rows)}. 60-min delivery, cash on delivery.`
@@ -177,7 +181,7 @@ export const BRAND_CONFIGS = {
     parent: 'cement',
     breadcrumb: 'Duraguard Cement Price',
     guideSlug: 'cement-calculation-1000-sqft-ranchi',
-    seoTitle: 'Duraguard Cement Price in Ranchi Today',
+    seoTitle: priced((f) => `Duraguard Cement Price Ranchi Today: ${f}`, 'Duraguard Cement Price in Ranchi Today'),
     seoDescription: (from) =>
       `Nuvoco Duraguard cement price in Ranchi today${from ? `: ${from} (50 kg)` : ''}. ${DELIVERY}`,
     keywords:
@@ -192,7 +196,7 @@ export const BRAND_CONFIGS = {
     parent: 'cement',
     breadcrumb: 'Dalmia Cement Price',
     guideSlug: 'cement-calculation-1000-sqft-ranchi',
-    seoTitle: 'Dalmia Cement Price in Ranchi Today',
+    seoTitle: priced((f) => `Dalmia Cement Price Ranchi Today from ${f}`, 'Dalmia Cement Price in Ranchi Today'),
     seoDescription: (from) =>
       `Dalmia cement price in Ranchi today${from ? ` from ${from} (50 kg)` : ''}: Dalmia PPC, DSP, Weather365. ${DELIVERY}`,
     keywords:

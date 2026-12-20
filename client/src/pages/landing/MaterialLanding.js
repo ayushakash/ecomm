@@ -69,7 +69,9 @@ const MaterialLanding = ({ config }) => {
   // Meta stays English (prerendered for crawlers); the live lowest rate is added once loaded.
   const metaRows = priceRows ? priceRows(rows) : rows;
   const cheapest = cheapestRow(metaRows);
-  const description = seoDescription(cheapest ? rowPrice(cheapest) : undefined, metaRows);
+  const from = cheapest ? rowPrice(cheapest) : undefined;
+  const description = seoDescription(from, metaRows);
+  const title = typeof seoTitle === 'function' ? seoTitle(from) : seoTitle;
   const relatedLinks = ALL_LINKS.filter((l) => l.to !== `/${slug}`);
   const crumbs = [
     { name: 'Home', path: '/' },
@@ -82,7 +84,7 @@ const MaterialLanding = ({ config }) => {
       {/* Not during loading: a pre-data snapshot would add a second JSON-LD graph. */}
       {!isLoading && (
         <SEO
-          title={seoTitle}
+          title={title}
           description={description}
           keywords={keywords}
           itemList={products.filter(isRateable).map(toSchemaProduct).filter(Boolean)}
